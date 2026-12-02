@@ -1,0 +1,62 @@
+import type {
+  Category,
+  FamilyGroup,
+  FamilyMemberWithProfile,
+  Goal,
+  GoalContribution,
+  GoalInput,
+  GoalWithContributions,
+  MonthPeriod,
+  Profile,
+  Transaction,
+  TransactionInput,
+  TransactionType,
+  TransactionWithRelations,
+  UserGroupMembership,
+} from '../types/database';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export interface DataService {
+  // Auth
+  getCurrentUser(): Promise<AuthUser | null>;
+  signInWithPassword(email: string, password: string): Promise<AuthUser>;
+  signUp(email: string, password: string, fullName: string): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean }>;
+  signInWithMagicLink(email: string): Promise<void>;
+  signOut(): Promise<void>;
+  onAuthStateChange(callback: (user: AuthUser | null) => void): () => void;
+
+  // Profile
+  getProfile(userId: string): Promise<Profile>;
+  updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
+
+  // Groups & Members
+  getUserGroups(userId: string): Promise<UserGroupMembership[]>;
+  createGroup(userId: string, name: string, monthlyBudgetLimit: number): Promise<UserGroupMembership>;
+  joinGroupByCode(userId: string, inviteCode: string): Promise<string>;
+  updateGroup(groupId: string, updates: Partial<Pick<FamilyGroup, 'name' | 'monthly_budget_limit'>>): Promise<FamilyGroup>;
+  regenerateInviteCode(groupId: string): Promise<string>;
+  getGroupMembers(groupId: string): Promise<FamilyMemberWithProfile[]>;
+  updateMemberPermission(memberId: string, canViewGroupBalance: boolean): Promise<void>;
+  removeMember(memberId: string): Promise<void>;
+
+  // Categories
+  getCategories(userId: string, groupId: string | null): Promise<Category[]>;
+  createCategory(userId: string, groupId: string | null, name: string, type: TransactionType, icon: string): Promise<Category>;
+
+  // Transactions
+  getTransactions(userId: string, groupId: string | null, period: MonthPeriod): Promise<TransactionWithRelations[]>;
+  createTransaction(userId: string, input: TransactionInput): Promise<Transaction>;
+  updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction>;
+  deleteTransaction(transactionId: string): Promise<void>;
+
+  // Goals
+  getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]>;
+  createGoal(userId: string, input: GoalInput): Promise<Goal>;
+  updateGoal(goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>): Promise<Goal>;
+  deleteGoal(goalId: string): Promise<void>;
+  contributeToGoal(userId: string, goalId: string, amount: number): Promise<GoalContribution>;
+}

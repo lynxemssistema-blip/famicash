@@ -1,0 +1,474 @@
+import { useState, type FormEvent } from 'react';
+import {
+  Check,
+  Copy,
+  Crown,
+  Eye,
+  EyeOff,
+  LogOut,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  Shield,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import {
+  buildInviteLink,
+  buildWhatsAppShareUrl,
+  formatCurrency,
+  parseCurrencyInput,
+} from '../lib/format';
+import { getDemoUsers } from '../services/demoService';
+import { Avatar } from './Avatar';
+
+interface FamilyProfileViewProps {
+  onOpenGroupAction: () => void;
+}
+
+export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps) {
+  const {
+    mode,
+    user,
+    profile,
+    workspace,
+    groups,
+    members,
+    isGroupAdmin,
+    setWorkspaceToGroup,
+    updateProfile,
+    updateGroupBudget,
+    regenerateInviteCode,
+    toggleMemberBalanceVisibility,
+    removeGroupMember,
+    switchDemoProfile,
+    resetDemo,
+    signOut,
+    showToast,
+  } = useApp();
+
+  const [fullNameInput, setFullNameInput] = useState(profile?.full_name ?? '');
+  const [personalBudgetInput, setPersonalBudgetInput] = useState(
+    profile?.monthly_budget_limit ? String(profile.monthly_budget_limit).replace('.', ',') : ''
+  );
+  const [groupBudgetInput, setGroupBudgetInput] = useState(
+    workspace.type === 'group' && workspace.group.monthly_budget_limit
+      ? String(workspace.group.monthly_budget_limit).replace('.', ',')
+      : ''
+  );
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingBudget, setSavingBudget] = useState(false);
+
+  const demoUsers = mode === 'demo' ? getDemoUsers() : [];
+  const isGroup = workspace.type === 'group';
+
+  async function handleCopy(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCode(true);
+      showToast(`${label} copiado!`);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      showToast('Não foi possível copiar automaticamente.', 'error');
+    }
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      await updateProfile({
+        full_name: fullNameInput.trim() || profile?.full_name || 'Usuário',
+        monthly_budget_limit: parseCurrencyInput(personalBudgetInput),
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao atualizar perfil.', 'error');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function handleSaveGroupBudget(e: FormEvent) {
+    e.preventDefault();
+    if (!isGroup) return;
+    setSavingBudget(true);
+    try {
+      await updateGroupBudget(workspace.group.id, parseCurrencyInput(groupBudgetInput));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao atualizar orçamento.', 'error');
+    } finally {
+      setSavingBudget(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* GROUP MANAGEMENT SECTION (when active workspace is a family group) */}
+      {isGroup && (
+        <section className="space-y-4">
+          {/* Invite Card */}
+          <div className="rounded-3xl bg-gradient-to-br from-sky-900 to-slate-900 text-white p-5 shadow-lg space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                  <Users className="w-3.5 h-3.5" />
+                  Grupo Familiar
+                </span>
+                <h2 className="text-lg font-extrabold mt-0.5 font-display">{workspace.group.name}</h2>
+              </div>
+              {isGroupAdmin && (
+                <button
+                  type="button"
+                  onClick={() => regenerateInviteCode(workspace.group.id)}
+                  title="Gerar novo código de convite"
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-sky-200 transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="bg-black/25 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] text-sky-200/80">Código de Convite</p>
+                <p className="text-xl font-mono font-extrabold tracking-widest text-white">
+                  {workspace.group.invite_code}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy(workspace.group.invite_code, 'Código de convite')}
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold flex items-center gap-1.5"
+              >
+                {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>Copiar</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopy(buildInviteLink(workspace.group.invite_code), 'Link de convite')
+                }
+                className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Copiar Link</span>
+              </button>
+              <a
+                href={buildWhatsAppShareUrl(workspace.group.name, workspace.group.invite_code)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Convidar WhatsApp</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Group Budget (Admin editable) */}
+          <div className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Orçamento Mensal da Família</h3>
+              <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                {formatCurrency(workspace.group.monthly_budget_limit)}
+              </span>
+            </div>
+
+            {isGroupAdmin ? (
+              <form onSubmit={handleSaveGroupBudget} className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={groupBudgetInput}
+                  onChange={(e) => setGroupBudgetInput(e.target.value)}
+                  placeholder="Ex.: 6500,00"
+                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={savingBudget}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                >
+                  {savingBudget ? 'Salvando...' : 'Atualizar'}
+                </button>
+              </form>
+            ) : (
+              <p className="text-xs text-slate-500">
+                Definido pelo administrador do grupo para orientar o Semáforo de Realidade.
+              </p>
+            )}
+          </div>
+
+          {/* Members List & Visibility Permissions */}
+          <div className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">
+                Integrantes ({members.length})
+              </h3>
+              <span className="text-[11px] text-slate-400">Permissões de saldo</span>
+            </div>
+
+            <div className="space-y-2.5">
+              {members.map((member) => {
+                const isSelf = member.user_id === user?.id;
+                const isMemberAdmin = member.role === 'admin';
+
+                return (
+                  <div
+                    key={member.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-100"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar
+                        name={member.profile.full_name}
+                        avatarUrl={member.profile.avatar_url}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {member.profile.full_name} {isSelf ? '(Você)' : ''}
+                          </p>
+                          {isMemberAdmin && (
+                            <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {isMemberAdmin ? 'Patriarca / Admin' : 'Membro'} •{' '}
+                          {isMemberAdmin || member.can_view_group_balance
+                            ? 'Vê saldo total'
+                            : 'Saldo oculto'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isGroupAdmin && !isMemberAdmin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleMemberBalanceVisibility(
+                                member.id,
+                                !member.can_view_group_balance
+                              )
+                            }
+                            title={
+                              member.can_view_group_balance
+                                ? 'Ocultar saldo consolidado para este membro'
+                                : 'Liberar saldo consolidado para este membro'
+                            }
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                              member.can_view_group_balance
+                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                            }`}
+                          >
+                            {member.can_view_group_balance ? (
+                              <>
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Visível</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                <span>Oculto</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => removeGroupMember(member.id, false)}
+                            aria-label="Remover integrante"
+                            className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+
+                      {isSelf && !isMemberAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => removeGroupMember(member.id, true)}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-[11px] font-semibold hover:bg-rose-100"
+                        >
+                          Sair do grupo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* MY GROUPS QUICK LIST */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">Meus Grupos Familiares</h3>
+          <button
+            type="button"
+            onClick={onOpenGroupAction}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Criar / Entrar</span>
+          </button>
+        </div>
+
+        {groups.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            Você ainda não faz parte de nenhum grupo familiar. Crie um ou entre com código de convite.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {groups.map(({ group, membership }) => (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => setWorkspaceToGroup(group.id)}
+                className={`w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                  workspace.type === 'group' && workspace.group.id === group.id
+                    ? 'border-sky-500 bg-sky-50/70'
+                    : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div>
+                  <p className="text-xs font-bold text-slate-900">{group.name}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {membership.role === 'admin' ? 'Patriarca / Admin' : 'Membro'} • {group.invite_code}
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-sky-700">
+                  {workspace.type === 'group' && workspace.group.id === group.id
+                    ? 'Ativo'
+                    : 'Abrir'}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* PERSONAL PROFILE */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <div className="flex items-center gap-3">
+          <Avatar name={profile?.full_name} avatarUrl={profile?.avatar_url} size="md" />
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 truncate">
+              {profile?.full_name || 'Minha Conta'}
+            </h3>
+            <p className="text-xs text-slate-500 truncate">{profile?.email}</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveProfile} className="space-y-3 pt-1">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Nome completo</label>
+            <input
+              type="text"
+              value={fullNameInput}
+              onChange={(e) => setFullNameInput(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Teto de orçamento individual (R$)
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={personalBudgetInput}
+              onChange={(e) => setPersonalBudgetInput(e.target.value)}
+              placeholder="Ex.: 3200,00"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingProfile}
+            className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
+          >
+            {savingProfile ? 'Salvando...' : 'Salvar Perfil'}
+          </button>
+        </form>
+      </section>
+
+      {/* DEMO MODE MULTI-USER SWITCHER */}
+      {mode === 'demo' && (
+        <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-amber-700" />
+              <h3 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
+                Simulador Multi-Usuário (Demo)
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={resetDemo}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Restaurar</span>
+            </button>
+          </div>
+          <p className="text-xs text-amber-900/80 leading-relaxed">
+            Alterne instantaneamente entre os integrantes da <strong>Família Silva</strong> para testar privacidade individual, visão de Patriarca e restrição de saldo:
+          </p>
+          <div className="space-y-1.5">
+            {demoUsers.map((du) => {
+              const active = du.id === user?.id;
+              const roleHint =
+                du.email.startsWith('lucas')
+                  ? 'Admin / Patriarca'
+                  : du.email.startsWith('maria')
+                  ? 'Membro (vê saldo)'
+                  : 'Membro (saldo oculto)';
+              return (
+                <button
+                  key={du.id}
+                  type="button"
+                  onClick={() => switchDemoProfile(du.id)}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-amber-900 text-white'
+                      : 'bg-white border border-amber-200 text-amber-950 hover:bg-amber-100/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>{du.full_name}</span>
+                  </span>
+                  <span className="text-[11px] opacity-80">{roleHint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* SIGN OUT */}
+      <button
+        type="button"
+        onClick={signOut}
+        className="w-full py-3.5 rounded-2xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+      >
+        <LogOut className="w-4 h-4" />
+        <span>Sair da Conta</span>
+      </button>
+    </div>
+  );
+}

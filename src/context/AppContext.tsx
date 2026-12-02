@@ -1,0 +1,610 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { getCurrentMonthPeriod, shiftMonthPeriod } from '../lib/format';
+import { isSupabaseConfigured } from '../lib/supabase';
+import type { AuthUser, DataService } from '../services/dataService';
+import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
+import { supabaseService } from '../services/supabaseService';
+import type {
+  Category,
+  FamilyMemberWithProfile,
+  Goal,
+  GoalInput,
+  GoalWithContributions,
+  MonthPeriod,
+  Profile,
+  Transaction,
+  TransactionInput,
+  TransactionWithRelations,
+  UserGroupMembership,
+  Workspace,
+} from '../types/database';
+
+export type AppMode = 'supabase' | 'demo';
+export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
+
+interface ToastMessage {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  text: string;
+}
+
+const MODE_STORAGE_KEY = 'famicash_app_mode';
+const WORKSPACE_STORAGE_KEY = 'famicash_active_workspace';
+const PENDING_INVITE_KEY = 'famicash_pending_invite';
+
+interface AppContextValue {
+  mode: AppMode;
+  isInitializing: boolean;
+  isLoadingData: boolean;
+  user: AuthUser | null;
+  profile: Profile | null;
+  groups: UserGroupMembership[];
+  workspace: Workspace;
+  activeTab: NavTab;
+  period: MonthPeriod;
+  members: FamilyMemberWithProfile[];
+  categories: Category[];
+  transactions: TransactionWithRelations[];
+  goals: GoalWithContributions[];
+  pendingInviteCode: string | null;
+  toast: ToastMessage | null;
+  isGroupAdmin: boolean;
+  canViewGroupBalance: boolean;
+
+  setActiveTab: (tab: NavTab) => void;
+  setWorkspaceToPersonal: () => void;
+  setWorkspaceToGroup: (groupId: string) => void;
+  changeMonth: (delta: number) => void;
+  clearToast: () => void;
+  showToast: (text: string, type?: ToastMessage['type']) => void;
+  clearPendingInvite: () => void;
+
+  // Auth & Demo controls
+  enterDemoMode: () => Promise<void>;
+  exitToAuth: () => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
+  signInWithMagicLink: (email: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  switchDemoProfile: (userId: string) => Promise<void>;
+  resetDemo: () => Promise<void>;
+
+  // Data operations
+  refreshWorkspaceData: () => Promise<void>;
+  updateProfile: (updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit'>>) => Promise<void>;
+  createGroup: (name: string, monthlyBudgetLimit: number) => Promise<void>;
+  joinGroup: (inviteCode: string) => Promise<void>;
+  updateGroupBudget: (groupId: string, monthlyBudgetLimit: number) => Promise<void>;
+  updateGroupName: (groupId: string, name: string) => Promise<void>;
+  regenerateInviteCode: (groupId: string) => Promise<string>;
+  toggleMemberBalanceVisibility: (memberId: string, canView: boolean) => Promise<void>;
+  removeGroupMember: (memberId: string, isSelf?: boolean) => Promise<void>;
+  addTransaction: (input: TransactionInput, alsoShareGroupId?: string | null) => Promise<Transaction>;
+  editTransaction: (transactionId: string, updates: Partial<TransactionInput>) => Promise<void>;
+  removeTransaction: (transactionId: string) => Promise<void>;
+  addGoal: (input: GoalInput) => Promise<Goal>;
+  editGoal: (goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>) => Promise<void>;
+  removeGoal: (goalId: string) => Promise<void>;
+  contributeToGoal: (goalId: string, amount: number) => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+function getInitialMode(): AppMode {
+  if (!isSupabaseConfigured) return 'demo';
+  const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
+  return saved === 'demo' ? 'demo' : 'supabase';
+}
+
+function readInviteFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const invite = params.get('invite')?.trim().toUpperCase();
+  if (invite) {
+    window.sessionStorage.setItem(PENDING_INVITE_KEY, invite);
+    params.delete('invite');
+    const newSearch = params.toString();
+    const newUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', newUrl);
+    return invite;
+  }
+  return window.sessionStorage.getItem(PENDING_INVITE_KEY);
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [mode, setMode] = useState<AppMode>(getInitialMode);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [groups, setGroups] = useState<UserGroupMembership[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  });
+
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [period, setPeriod] = useState<MonthPeriod>(getCurrentMonthPeriod);
+
+  const [members, setMembers] = useState<FamilyMemberWithProfile[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
+  const [goals, setGoals] = useState<GoalWithContributions[]>([]);
+
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const service: DataService = useMemo(
+    () => (mode === 'supabase' && isSupabaseConfigured ? supabaseService : demoService),
+    [mode]
+  );
+
+  const showToast = useCallback((text: string, type: ToastMessage['type'] = 'success') => {
+    setToast({ id: Date.now(), type, text });
+  }, []);
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const workspace: Workspace = useMemo(() => {
+    if (!selectedGroupId) return { type: 'personal' };
+    const found = groups.find((g) => g.group.id === selectedGroupId);
+    if (!found) return { type: 'personal' };
+    return { type: 'group', group: found.group, membership: found.membership };
+  }, [selectedGroupId, groups]);
+
+  const isGroupAdmin = workspace.type === 'group' && workspace.membership.role === 'admin';
+  const canViewGroupBalance =
+    workspace.type === 'personal' ||
+    workspace.membership.role === 'admin' ||
+    workspace.membership.can_view_group_balance;
+
+  const setWorkspaceToPersonal = useCallback(() => {
+    setSelectedGroupId(null);
+    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  }, []);
+
+  const setWorkspaceToGroup = useCallback((groupId: string) => {
+    setSelectedGroupId(groupId);
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, groupId);
+  }, []);
+
+  const clearPendingInvite = useCallback(() => {
+    setPendingInviteCode(null);
+    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+  }, []);
+
+  const loadUserBase = useCallback(
+    async (authUser: AuthUser | null) => {
+      if (!authUser) {
+        setProfile(null);
+        setGroups([]);
+        setMembers([]);
+        setCategories([]);
+        setTransactions([]);
+        setGoals([]);
+        return;
+      }
+
+      const [loadedProfile, loadedGroups] = await Promise.all([
+        service.getProfile(authUser.id),
+        service.getUserGroups(authUser.id),
+      ]);
+      setProfile(loadedProfile);
+      setGroups(loadedGroups);
+    },
+    [service]
+  );
+
+  const refreshWorkspaceData = useCallback(async () => {
+    if (!user) return;
+    setIsLoadingData(true);
+    try {
+      const groupId = workspace.type === 'group' ? workspace.group.id : null;
+      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers] = await Promise.all([
+        service.getCategories(user.id, groupId),
+        service.getTransactions(user.id, groupId, period),
+        service.getGoals(user.id, groupId),
+        groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
+      ]);
+      setCategories(loadedCategories);
+      setTransactions(loadedTransactions);
+      setGoals(loadedGoals);
+      setMembers(loadedMembers);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
+      showToast(msg, 'error');
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, [user, workspace, period, service, showToast]);
+
+  // Initialize auth listener
+  useEffect(() => {
+    let active = true;
+    setIsInitializing(true);
+
+    service
+      .getCurrentUser()
+      .then(async (current) => {
+        if (!active) return;
+        setUser(current);
+        if (current) {
+          await loadUserBase(current);
+        }
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setIsInitializing(false);
+      });
+
+    const unsubscribe = service.onAuthStateChange((nextUser) => {
+      if (!active) return;
+      setUser(nextUser);
+      loadUserBase(nextUser).catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Erro ao carregar perfil.';
+        showToast(msg, 'error');
+      });
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [service, loadUserBase, showToast]);
+
+  // Refresh workspace data whenever user, workspace, or month changes
+  useEffect(() => {
+    if (!user) return;
+    refreshWorkspaceData();
+  }, [user, workspace, period, refreshWorkspaceData]);
+
+  // Process pending invite automatically once user logs in
+  useEffect(() => {
+    if (!user || !pendingInviteCode) return;
+    const code = pendingInviteCode;
+    clearPendingInvite();
+    service
+      .joinGroupByCode(user.id, code)
+      .then(async (groupId) => {
+        const updatedGroups = await service.getUserGroups(user.id);
+        setGroups(updatedGroups);
+        setWorkspaceToGroup(groupId);
+        showToast(`Você entrou no grupo com o código ${code}!`, 'success');
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Não foi possível entrar no grupo convidado.';
+        showToast(msg, 'error');
+      });
+  }, [user, pendingInviteCode, clearPendingInvite, service, setWorkspaceToGroup, showToast]);
+
+  const changeMonth = useCallback((delta: number) => {
+    setPeriod((prev) => shiftMonthPeriod(prev, delta));
+  }, []);
+
+  const enterDemoMode = useCallback(async () => {
+    window.localStorage.setItem(MODE_STORAGE_KEY, 'demo');
+    setMode('demo');
+    const demoUser = await demoService.signInWithPassword('lucas@familia.demo', '');
+    setUser(demoUser);
+    const [loadedProfile, loadedGroups] = await Promise.all([
+      demoService.getProfile(demoUser.id),
+      demoService.getUserGroups(demoUser.id),
+    ]);
+    setProfile(loadedProfile);
+    setGroups(loadedGroups);
+    showToast('Modo Demonstração ativado! Explore contas individuais e familiares.', 'info');
+  }, [showToast]);
+
+  const exitToAuth = useCallback(async () => {
+    await service.signOut();
+    setUser(null);
+    setProfile(null);
+    setGroups([]);
+    setWorkspaceToPersonal();
+    setActiveTab('home');
+  }, [service, setWorkspaceToPersonal]);
+
+  const signInWithPassword = useCallback(
+    async (email: string, password: string) => {
+      if (isSupabaseConfigured) {
+        window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
+        setMode('supabase');
+      }
+      const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
+      const logged = await activeSvc.signInWithPassword(email, password);
+      setUser(logged);
+    },
+    []
+  );
+
+  const signUp = useCallback(async (email: string, password: string, fullName: string) => {
+    if (isSupabaseConfigured) {
+      window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
+      setMode('supabase');
+    }
+    const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
+    const res = await activeSvc.signUp(email, password, fullName);
+    if (res.user && !res.needsEmailConfirmation) {
+      setUser(res.user);
+    }
+    return { needsEmailConfirmation: res.needsEmailConfirmation };
+  }, []);
+
+  const signInWithMagicLink = useCallback(async (email: string) => {
+    const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
+    await activeSvc.signInWithMagicLink(email);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await exitToAuth();
+    showToast('Você saiu da sua conta.', 'info');
+  }, [exitToAuth, showToast]);
+
+  const switchDemoProfile = useCallback(
+    async (userId: string) => {
+      switchDemoUser(userId);
+      const next = await demoService.getCurrentUser();
+      setUser(next);
+      if (next) {
+        await loadUserBase(next);
+      }
+      showToast('Usuário de demonstração alterado!', 'info');
+    },
+    [loadUserBase, showToast]
+  );
+
+  const resetDemo = useCallback(async () => {
+    resetDemoData();
+    const next = await demoService.signInWithPassword('lucas@familia.demo', '');
+    setUser(next);
+    setWorkspaceToPersonal();
+    await loadUserBase(next);
+    showToast('Dados de demonstração restaurados.', 'info');
+  }, [loadUserBase, setWorkspaceToPersonal, showToast]);
+
+  const updateProfile = useCallback(
+    async (updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit'>>) => {
+      if (!user) return;
+      const updated = await service.updateProfile(user.id, updates);
+      setProfile(updated);
+      showToast('Perfil atualizado com sucesso!');
+    },
+    [user, service, showToast]
+  );
+
+  const createGroup = useCallback(
+    async (name: string, monthlyBudgetLimit: number) => {
+      if (!user) return;
+      const created = await service.createGroup(user.id, name, monthlyBudgetLimit);
+      const updatedGroups = await service.getUserGroups(user.id);
+      setGroups(updatedGroups);
+      setWorkspaceToGroup(created.group.id);
+      showToast(`Grupo "${created.group.name}" criado! Código: ${created.group.invite_code}`);
+    },
+    [user, service, setWorkspaceToGroup, showToast]
+  );
+
+  const joinGroup = useCallback(
+    async (inviteCode: string) => {
+      if (!user) return;
+      const groupId = await service.joinGroupByCode(user.id, inviteCode);
+      const updatedGroups = await service.getUserGroups(user.id);
+      setGroups(updatedGroups);
+      setWorkspaceToGroup(groupId);
+      showToast('Você entrou no grupo familiar!');
+    },
+    [user, service, setWorkspaceToGroup, showToast]
+  );
+
+  const updateGroupBudget = useCallback(
+    async (groupId: string, monthlyBudgetLimit: number) => {
+      const updated = await service.updateGroup(groupId, { monthly_budget_limit: monthlyBudgetLimit });
+      setGroups((prev) =>
+        prev.map((item) => (item.group.id === groupId ? { ...item, group: updated } : item))
+      );
+      showToast('Orçamento mensal do grupo atualizado!');
+    },
+    [service, showToast]
+  );
+
+  const updateGroupName = useCallback(
+    async (groupId: string, name: string) => {
+      const updated = await service.updateGroup(groupId, { name });
+      setGroups((prev) =>
+        prev.map((item) => (item.group.id === groupId ? { ...item, group: updated } : item))
+      );
+      showToast('Nome do grupo atualizado!');
+    },
+    [service, showToast]
+  );
+
+  const regenerateInviteCode = useCallback(
+    async (groupId: string) => {
+      const newCode = await service.regenerateInviteCode(groupId);
+      setGroups((prev) =>
+        prev.map((item) =>
+          item.group.id === groupId ? { ...item, group: { ...item.group, invite_code: newCode } } : item
+        )
+      );
+      showToast(`Novo código gerado: ${newCode}`);
+      return newCode;
+    },
+    [service, showToast]
+  );
+
+  const toggleMemberBalanceVisibility = useCallback(
+    async (memberId: string, canView: boolean) => {
+      await service.updateMemberPermission(memberId, canView);
+      setMembers((prev) =>
+        prev.map((m) => (m.id === memberId ? { ...m, can_view_group_balance: canView } : m))
+      );
+      showToast(canView ? 'Saldo do grupo liberado para o membro.' : 'Saldo consolidado ocultado para o membro.');
+    },
+    [service, showToast]
+  );
+
+  const removeGroupMember = useCallback(
+    async (memberId: string, isSelf = false) => {
+      await service.removeMember(memberId);
+      if (isSelf && user) {
+        const updatedGroups = await service.getUserGroups(user.id);
+        setGroups(updatedGroups);
+        setWorkspaceToPersonal();
+        showToast('Você saiu do grupo familiar.', 'info');
+      } else {
+        setMembers((prev) => prev.filter((m) => m.id !== memberId));
+        showToast('Membro removido do grupo.');
+      }
+    },
+    [service, user, setWorkspaceToPersonal, showToast]
+  );
+
+  const addTransaction = useCallback(
+    async (input: TransactionInput, alsoShareGroupId?: string | null) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const created = await service.createTransaction(user.id, input);
+      if (alsoShareGroupId && input.group_id === null) {
+        await service.createTransaction(user.id, {
+          ...input,
+          group_id: alsoShareGroupId,
+        });
+      }
+      await refreshWorkspaceData();
+      showToast(
+        alsoShareGroupId
+          ? 'Lançamento salvo no Individual e compartilhado no grupo!'
+          : 'Lançamento registrado com sucesso!'
+      );
+      return created;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const editTransaction = useCallback(
+    async (transactionId: string, updates: Partial<TransactionInput>) => {
+      await service.updateTransaction(transactionId, updates);
+      await refreshWorkspaceData();
+      showToast('Lançamento atualizado!');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const removeTransaction = useCallback(
+    async (transactionId: string) => {
+      await service.deleteTransaction(transactionId);
+      await refreshWorkspaceData();
+      showToast('Lançamento excluído.');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const addGoal = useCallback(
+    async (input: GoalInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const created = await service.createGoal(user.id, input);
+      await refreshWorkspaceData();
+      showToast('Meta criada com sucesso!');
+      return created;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const editGoal = useCallback(
+    async (
+      goalId: string,
+      updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>
+    ) => {
+      await service.updateGoal(goalId, updates);
+      await refreshWorkspaceData();
+      showToast('Meta atualizada!');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const removeGoal = useCallback(
+    async (goalId: string) => {
+      await service.deleteGoal(goalId);
+      await refreshWorkspaceData();
+      showToast('Meta removida.');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const contributeToGoal = useCallback(
+    async (goalId: string, amount: number) => {
+      if (!user) return;
+      await service.contributeToGoal(user.id, goalId, amount);
+      await refreshWorkspaceData();
+      showToast('Contribuição registrada na meta!');
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const value: AppContextValue = {
+    mode,
+    isInitializing,
+    isLoadingData,
+    user,
+    profile,
+    groups,
+    workspace,
+    activeTab,
+    period,
+    members,
+    categories,
+    transactions,
+    goals,
+    pendingInviteCode,
+    toast,
+    isGroupAdmin,
+    canViewGroupBalance,
+    setActiveTab,
+    setWorkspaceToPersonal,
+    setWorkspaceToGroup,
+    changeMonth,
+    clearToast,
+    showToast,
+    clearPendingInvite,
+    enterDemoMode,
+    exitToAuth,
+    signInWithPassword,
+    signUp,
+    signInWithMagicLink,
+    signOut,
+    switchDemoProfile,
+    resetDemo,
+    refreshWorkspaceData,
+    updateProfile,
+    createGroup,
+    joinGroup,
+    updateGroupBudget,
+    updateGroupName,
+    regenerateInviteCode,
+    toggleMemberBalanceVisibility,
+    removeGroupMember,
+    addTransaction,
+    editTransaction,
+    removeTransaction,
+    addGoal,
+    editGoal,
+    removeGoal,
+    contributeToGoal,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp deve ser usado dentro de AppProvider.');
+  return ctx;
+}

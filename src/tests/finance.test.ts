@@ -1,0 +1,142 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { calculateGoalProgress, calculateMonthlySummary, filterTransactionsByMonth } from '../lib/finance';
+import { formatCurrency, formatDateBR, getCurrentMonthPeriod, parseCurrencyInput } from '../lib/format';
+import { DEMO_USERS, demoService, resetDemoData } from '../services/demoService';
+import type { Transaction } from '../types/database';
+
+describe('Formatação PT-BR e Parse de Moeda/Data', () => {
+  it('formata valores em Real (BRL) corretamente', () => {
+    const formatted = formatCurrency(1234.56).replace(/\u00a0/g, ' ');
+    expect(formatted).toBe('R$ 1.234,56');
+  });
+
+  it('converte entradas numéricas brasileiras e decimais', () => {
+    expect(parseCurrencyInput('1.250,50')).toBe(1250.5);
+    expect(parseCurrencyInput('240,00')).toBe(240);
+    expect(parseCurrencyInput('99.95')).toBe(99.95);
+    expect(parseCurrencyInput('')).toBe(0);
+  });
+
+  it('formata datas YYYY-MM-DD para DD/MM/AAAA sem deslocamento de fuso UTC-3', () => {
+    expect(formatDateBR('2026-12-01')).toBe('01/12/2026');
+    expect(formatDateBR('2026-01-31')).toBe('31/01/2026');
+    expect(formatDateBR('2026-12-02T05:30:00-03:00')).toBe('02/12/2026');
+  });
+});
+
+describe('Cálculos do Termômetro Financeiro e Semáforo', () => {
+  const makeTx = (type: 'income' | 'expense', amount: number, date = '2026-12-10'): Transaction => ({
+    id: Math.random().toString(),
+    user_id: 'u1',
+    group_id: null,
+    category_id: null,
+    type,
+    amount,
+    description: 'Teste',
+    transaction_date: date,
+    created_at: date,
+  });
+
+  it('classifica como Saudável quando gasto <= 75% do orçamento', () => {
+    const summary = calculateMonthlySummary(
+      [makeTx('income', 5000), makeTx('expense', 3000)],
+      4000
+    );
+    expect(summary.totalIncome).toBe(5000);
+    expect(summary.totalExpense).toBe(3000);
+    expect(summary.balance).toBe(2000);
+    expect(summary.usagePercent).toBe(75);
+    expect(summary.trafficLight).toBe('healthy');
+    expect(summary.trafficLightLabel).toBe('Saudável');
+  });
+
+  it('classifica como Atenção quando gasto > 75% e < 100%', () => {
+    const summary = calculateMonthlySummary(
+      [makeTx('income', 5000), makeTx('expense', 3200)],
+      4000
+    );
+    expect(summary.usagePercent).toBe(80);
+    expect(summary.trafficLight).toBe('warning');
+    expect(summary.trafficLightLabel).toBe('Atenção (>75%)');
+  });
+
+  it('classifica como Crítico quando gasto >= 100%', () => {
+    const summary = calculateMonthlySummary(
+      [makeTx('income', 3000), makeTx('expense', 3200)],
+      0
+    );
+    expect(summary.trafficLight).toBe('critical');
+    expect(summary.trafficLightLabel).toBe('Crítico');
+  });
+
+  it('filtra transações por mês usando prefixo YYYY-MM', () => {
+    const list = [
+      makeTx('expense', 100, '2026-12-01'),
+      makeTx('expense', 200, '2026-11-30'),
+      makeTx('income', 300, '2026-12-31'),
+    ];
+    const dec = filterTransactionsByMonth(list, 2026, 12);
+    expect(dec).toHaveLength(2);
+  });
+
+  it('calcula progresso de metas corretamente', () => {
+    const p1 = calculateGoalProgress({ current_amount: 4000, target_amount: 8000 });
+    expect(p1.percent).toBe(50);
+    expect(p1.remaining).toBe(4000);
+    expect(p1.isCompleted).toBe(false);
+
+    const p2 = calculateGoalProgress({ current_amount: 9000, target_amount: 8000 });
+    expect(p2.clampedPercent).toBe(100);
+    expect(p2.remaining).toBe(0);
+    expect(p2.isCompleted).toBe(true);
+  });
+});
+
+describe('Isolamento Multi-usuário e Permissões no Modo Demo', () => {
+  beforeEach(() => {
+    resetDemoData();
+  });
+
+  it('mantém transações individuais estritamente privadas por usuário', async () => {
+    const period = getCurrentMonthPeriod();
+    const lucasPersonal = await demoService.getTransactions(DEMO_USERS.lucas, null, period);
+    const mariaPersonal = await demoService.getTransactions(DEMO_USERS.maria, null, period);
+
+    expect(lucasPersonal.every((t) => t.user_id === DEMO_USERS.lucas && t.group_id === null)).toBe(true);
+    expect(mariaPersonal.every((t) => t.user_id === DEMO_USERS.maria && t.group_id === null)).toBe(true);
+    expect(lucasPersonal.some((t) => t.description.includes('arquitetura'))).toBe(false);
+    expect(mariaPersonal.some((t) => t.description.includes('design UI'))).toBe(false);
+  });
+
+  it('oculta lançamentos de outros familiares quando can_view_group_balance é false', async () => {
+    const period = getCurrentMonthPeriod();
+    const groups = await demoService.getUserGroups(DEMO_USERS.pedro);
+    const groupId = groups[0].group.id;
+
+    // Pedro inicia com can_view_group_balance = false
+    const pedroGroupTx = await demoService.getTransactions(DEMO_USERS.pedro, groupId, period);
+    expect(pedroGroupTx.length).toBeGreaterThan(0);
+    expect(pedroGroupTx.every((t) => t.user_id === DEMO_USERS.pedro)).toBe(true);
+
+    // Maria tem can_view_group_balance = true
+    const mariaGroupTx = await demoService.getTransactions(DEMO_USERS.maria, groupId, period);
+    expect(mariaGroupTx.some((t) => t.user_id === DEMO_USERS.lucas)).toBe(true);
+  });
+
+  it('permite entrar no grupo por código e contribuir em metas compartilhadas', async () => {
+    const { user } = await demoService.signUp('ana@familia.demo', '123456', 'Ana Silva');
+    expect(user).not.toBeNull();
+
+    const joinedGroupId = await demoService.joinGroupByCode(user!.id, 'FAM-8492');
+    const goals = await demoService.getGoals(user!.id, joinedGroupId);
+    expect(goals.length).toBeGreaterThan(0);
+
+    const targetGoal = goals[0];
+    const before = targetGoal.current_amount;
+    await demoService.contributeToGoal(user!.id, targetGoal.id, 250);
+
+    const updatedGoals = await demoService.getGoals(user!.id, joinedGroupId);
+    const updated = updatedGoals.find((g) => g.id === targetGoal.id)!;
+    expect(updated.current_amount).toBe(before + 250);
+  });
+});
