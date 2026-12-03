@@ -1,6 +1,7 @@
 node_modules
 dist
 hostinger-upload
+public/api/config.php
 .agents
 .claude
 agent

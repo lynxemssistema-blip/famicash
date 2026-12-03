@@ -89,17 +89,26 @@ export const supabaseService: DataService = {
   },
 
   async requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }> {
-    const client = requireClient();
-    const { data, error } = await client.functions.invoke('request-temp-password', {
-      body: { email: email.trim().toLowerCase() },
+    const res = await fetch('/api/recover-password.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
-    if (error) {
-      throw new Error(error.message || 'Não foi possível enviar a senha temporária.');
+
+    const text = await res.text();
+    let payload: { ok?: boolean; message?: string; error?: string } | null = null;
+    try {
+      payload = JSON.parse(text) as { ok?: boolean; message?: string; error?: string };
+    } catch {
+      throw new Error(
+        'O serviço de recuperação por e-mail (/api/recover-password.php) está disponível no servidor Hostinger.'
+      );
     }
-    const payload = data as { ok?: boolean; message?: string; error?: string } | null;
-    if (payload?.error) {
-      throw new Error(payload.error);
+
+    if (!res.ok || payload?.error) {
+      throw new Error(payload?.error || 'Não foi possível enviar a senha temporária.');
     }
+
     return {
       message:
         payload?.message ||
