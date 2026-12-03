@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Lock, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, Sparkles, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMonthYear } from '../lib/format';
 
@@ -7,7 +7,7 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenSwitcher }: HeaderProps) {
-  const { workspace, period, changeMonth, mode, profile } = useApp();
+  const { workspace, period, changeMonth, mode, profile, isSuperAdmin } = useApp();
 
   const isPersonal = workspace.type === 'personal';
 
@@ -47,17 +47,25 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </div>
           </button>
 
-          {/* Demo badge or user first name */}
+          {/* Super Admin, Demo badge or user first name */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {isSuperAdmin && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                <Crown className="w-3 h-3 text-amber-600" />
+                Super Admin
+              </span>
+            )}
             {mode === 'demo' ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold">
                 <Sparkles className="w-3 h-3 text-amber-600" />
                 Demo
               </span>
             ) : (
-              <span className="text-xs font-medium text-slate-500 max-w-[90px] truncate">
-                {profile?.full_name?.split(' ')[0]}
-              </span>
+              !isSuperAdmin && (
+                <span className="text-xs font-medium text-slate-500 max-w-[90px] truncate">
+                  {profile?.full_name?.split(' ')[0]}
+                </span>
+              )
             )}
           </div>
         </div>

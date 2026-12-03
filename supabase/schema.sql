@@ -16,8 +16,16 @@ create table if not exists public.profiles (
   email text not null default '',
   avatar_url text,
   monthly_budget_limit numeric(10,2) not null default 0 check (monthly_budget_limit >= 0),
+  is_super_admin boolean not null default false,
+  must_change_password boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles
+  add column if not exists is_super_admin boolean not null default false;
+
+alter table public.profiles
+  add column if not exists must_change_password boolean not null default false;
 
 -- 1.2. Função auxiliar para gerar código de convite único (ex: FAM-8492)
 create or replace function public.generate_invite_code()
@@ -114,6 +122,21 @@ create table if not exists public.goal_contributions (
   created_at timestamptz not null default now()
 );
 
+-- 1.9. Histórico e Auditoria Completa (Acessos, Trocas de Senha e Operações)
+create table if not exists public.audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  actor_email text not null default '',
+  actor_name text not null default '',
+  group_id uuid references public.family_groups(id) on delete set null,
+  action text not null,
+  entity_type text not null,
+  entity_id text,
+  summary text not null,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
 -- Índices para performance
 create index if not exists idx_family_members_user_id on public.family_members(user_id);
 create index if not exists idx_family_members_group_id on public.family_members(group_id);
@@ -121,12 +144,15 @@ create index if not exists idx_transactions_user_group_date on public.transactio
 create index if not exists idx_transactions_group_date on public.transactions(group_id, transaction_date desc);
 create index if not exists idx_goals_user_group on public.goals(user_id, group_id);
 create index if not exists idx_goal_contributions_goal_id on public.goal_contributions(goal_id);
+create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
+create index if not exists idx_audit_logs_user_date on public.audit_logs(user_id, created_at desc);
+create index if not exists idx_audit_logs_group_date on public.audit_logs(group_id, created_at desc);
 
 -- ----------------------------------------------------------------------------
 -- 2. FUNÇÕES AUXILIARES SECURITY DEFINER (Evitam recursão infinita em RLS)
 -- ----------------------------------------------------------------------------
 
-create or replace function public.is_group_member(p_group_id uuid)
+create or replace function public.is_super_admin()
 returns boolean
 language sql
 stable
@@ -135,10 +161,26 @@ set search_path = public
 as $$
   select exists (
     select 1
-    from public.family_members fm
-    where fm.group_id = p_group_id
-      and fm.user_id = auth.uid()
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.is_super_admin = true
   );
+$$;
+
+create or replace function public.is_group_member(p_group_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.is_super_admin()
+    or exists (
+      select 1
+      from public.family_members fm
+      where fm.group_id = p_group_id
+        and fm.user_id = auth.uid()
+    );
 $$;
 
 create or replace function public.is_group_admin(p_group_id uuid)
@@ -148,13 +190,14 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1
-    from public.family_members fm
-    where fm.group_id = p_group_id
-      and fm.user_id = auth.uid()
-      and fm.role = 'admin'
-  );
+  select public.is_super_admin()
+    or exists (
+      select 1
+      from public.family_members fm
+      where fm.group_id = p_group_id
+        and fm.user_id = auth.uid()
+        and fm.role = 'admin'
+    );
 $$;
 
 create or replace function public.can_view_group_transactions(p_group_id uuid)
@@ -164,13 +207,14 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1
-    from public.family_members fm
-    where fm.group_id = p_group_id
-      and fm.user_id = auth.uid()
-      and (fm.role = 'admin' or fm.can_view_group_balance = true)
-  );
+  select public.is_super_admin()
+    or exists (
+      select 1
+      from public.family_members fm
+      where fm.group_id = p_group_id
+        and fm.user_id = auth.uid()
+        and (fm.role = 'admin' or fm.can_view_group_balance = true)
+    );
 $$;
 
 create or replace function public.shares_group_with(p_profile_id uuid)
@@ -180,14 +224,15 @@ stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1
-    from public.family_members fm_me
-    join public.family_members fm_other
-      on fm_me.group_id = fm_other.group_id
-    where fm_me.user_id = auth.uid()
-      and fm_other.user_id = p_profile_id
-  );
+  select public.is_super_admin()
+    or exists (
+      select 1
+      from public.family_members fm_me
+      join public.family_members fm_other
+        on fm_me.group_id = fm_other.group_id
+      where fm_me.user_id = auth.uid()
+        and fm_other.user_id = p_profile_id
+    );
 $$;
 
 -- ----------------------------------------------------------------------------
@@ -303,6 +348,247 @@ create trigger on_goal_contribution_deleted
   after delete on public.goal_contributions
   for each row execute function public.handle_goal_contribution_delete();
 
+-- 3.5. Proteção contra auto-promoção para Super Admin
+create or replace function public.prevent_super_admin_escalation()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.is_super_admin is distinct from old.is_super_admin then
+    if current_user not in ('postgres', 'supabase_admin', 'service_role')
+       and not public.is_super_admin() then
+      raise exception 'Apenas um Super Admin pode alterar permissões de Super Admin.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_super_admin_column on public.profiles;
+create trigger protect_super_admin_column
+  before update on public.profiles
+  for each row execute function public.prevent_super_admin_escalation();
+
+-- 3.6. Auditoria Automática para alterações em tabelas principais
+create or replace function public.audit_table_changes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_actor_id uuid;
+  v_actor_email text := '';
+  v_actor_name text := '';
+  v_group_id uuid := null;
+  v_entity_id text := null;
+  v_action text;
+  v_summary text;
+  v_meta jsonb := '{}'::jsonb;
+begin
+  v_actor_id := auth.uid();
+
+  if tg_table_name = 'family_groups' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.owner_id);
+      v_group_id := new.id;
+      v_entity_id := new.id::text;
+      v_action := 'group_created';
+      v_summary := 'Criou o grupo familiar "' || new.name || '"';
+      v_meta := jsonb_build_object('name', new.name, 'monthly_budget_limit', new.monthly_budget_limit);
+    elsif tg_op = 'UPDATE' then
+      v_actor_id := coalesce(v_actor_id, new.owner_id);
+      v_group_id := new.id;
+      v_entity_id := new.id::text;
+      v_action := 'group_updated';
+      v_summary := 'Atualizou configurações do grupo "' || new.name || '"';
+      v_meta := jsonb_build_object(
+        'old_name', old.name,
+        'new_name', new.name,
+        'old_budget', old.monthly_budget_limit,
+        'new_budget', new.monthly_budget_limit,
+        'invite_code_changed', old.invite_code is distinct from new.invite_code
+      );
+    else
+      v_actor_id := coalesce(v_actor_id, old.owner_id);
+      v_entity_id := old.id::text;
+      v_action := 'group_deleted';
+      v_summary := 'Excluiu o grupo familiar "' || old.name || '"';
+    end if;
+
+  elsif tg_table_name = 'family_members' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'member_joined';
+      v_summary := 'Ingressou no grupo familiar como ' || new.role;
+      v_meta := jsonb_build_object('target_user_id', new.user_id, 'role', new.role);
+    elsif tg_op = 'UPDATE' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'member_updated';
+      v_summary := 'Alterou permissão de integrante no grupo';
+      v_meta := jsonb_build_object(
+        'target_user_id', new.user_id,
+        'can_view_group_balance', new.can_view_group_balance,
+        'role', new.role
+      );
+    else
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'member_removed';
+      v_summary := 'Saiu ou foi removido do grupo familiar';
+      v_meta := jsonb_build_object('target_user_id', old.user_id);
+    end if;
+
+  elsif tg_table_name = 'transactions' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'transaction_created';
+      v_summary := 'Lançou ' || (case when new.type = 'income' then 'receita' else 'despesa' end)
+        || ' "' || new.description || '" (R$ ' || trim(to_char(new.amount, '999999990D99')) || ')';
+      v_meta := jsonb_build_object('type', new.type, 'amount', new.amount, 'description', new.description);
+    elsif tg_op = 'UPDATE' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'transaction_updated';
+      v_summary := 'Editou lançamento "' || new.description || '" (R$ ' || trim(to_char(new.amount, '999999990D99')) || ')';
+      v_meta := jsonb_build_object('old_amount', old.amount, 'new_amount', new.amount);
+    else
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'transaction_deleted';
+      v_summary := 'Excluiu lançamento "' || old.description || '" (R$ ' || trim(to_char(old.amount, '999999990D99')) || ')';
+      v_meta := jsonb_build_object('amount', old.amount, 'description', old.description);
+    end if;
+
+  elsif tg_table_name = 'goals' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'goal_created';
+      v_summary := 'Criou meta "' || new.title || '" (alvo R$ ' || trim(to_char(new.target_amount, '999999990D99')) || ')';
+    elsif tg_op = 'UPDATE' then
+      -- Evita duplicar ruído quando trigger de contribuição atualiza apenas current_amount
+      if old.title = new.title and old.target_amount = new.target_amount
+         and old.deadline is not distinct from new.deadline
+         and old.status = new.status then
+        return new;
+      end if;
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'goal_updated';
+      v_summary := 'Atualizou meta "' || new.title || '" (status: ' || new.status || ')';
+    else
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'goal_deleted';
+      v_summary := 'Excluiu meta "' || old.title || '"';
+    end if;
+
+  elsif tg_table_name = 'goal_contributions' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      select g.group_id into v_group_id from public.goals g where g.id = new.goal_id;
+      v_entity_id := new.id::text;
+      v_action := 'goal_contribution';
+      v_summary := 'Contribuiu com R$ ' || trim(to_char(new.amount, '999999990D99')) || ' em uma meta';
+      v_meta := jsonb_build_object('goal_id', new.goal_id, 'amount', new.amount);
+    else
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      select g.group_id into v_group_id from public.goals g where g.id = old.goal_id;
+      v_entity_id := old.id::text;
+      v_action := 'goal_contribution_deleted';
+      v_summary := 'Removeu contribuição de R$ ' || trim(to_char(old.amount, '999999990D99'));
+    end if;
+
+  elsif tg_table_name = 'profiles' and tg_op = 'UPDATE' then
+    v_actor_id := coalesce(v_actor_id, new.id);
+    v_entity_id := new.id::text;
+    if new.must_change_password is distinct from old.must_change_password then
+      if new.must_change_password then
+        return new;
+      else
+        v_action := 'password_changed';
+        v_summary := 'Definiu nova senha definitiva após recuperação';
+      end if;
+    elsif new.is_super_admin is distinct from old.is_super_admin then
+      v_action := 'super_admin_changed';
+      v_summary := 'Alterou privilégio de Super Admin para ' || new.is_super_admin::text;
+    else
+      v_action := 'profile_updated';
+      v_summary := 'Atualizou dados do perfil (' || new.full_name || ')';
+    end if;
+  else
+    return coalesce(new, old);
+  end if;
+
+  if v_actor_id is not null then
+    select coalesce(p.email, ''), coalesce(p.full_name, '')
+      into v_actor_email, v_actor_name
+      from public.profiles p
+      where p.id = v_actor_id;
+  end if;
+
+  insert into public.audit_logs (
+    user_id, actor_email, actor_name, group_id, action, entity_type, entity_id, summary, metadata
+  ) values (
+    v_actor_id,
+    coalesce(v_actor_email, ''),
+    coalesce(v_actor_name, ''),
+    v_group_id,
+    v_action,
+    tg_table_name,
+    v_entity_id,
+    v_summary,
+    v_meta
+  );
+
+  return coalesce(new, old);
+end;
+$$;
+
+drop trigger if exists audit_family_groups on public.family_groups;
+create trigger audit_family_groups
+  after insert or update or delete on public.family_groups
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_family_members on public.family_members;
+create trigger audit_family_members
+  after insert or update or delete on public.family_members
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_transactions on public.transactions;
+create trigger audit_transactions
+  after insert or update or delete on public.transactions
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_goals on public.goals;
+create trigger audit_goals
+  after insert or update or delete on public.goals
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_goal_contributions on public.goal_contributions;
+create trigger audit_goal_contributions
+  after insert or delete on public.goal_contributions
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_profiles on public.profiles;
+create trigger audit_profiles
+  after update on public.profiles
+  for each row execute function public.audit_table_changes();
+
 -- ----------------------------------------------------------------------------
 -- 4. FUNÇÕES RPC (Entrada por Código de Convite & Regeneração)
 -- ----------------------------------------------------------------------------
@@ -379,6 +665,7 @@ alter table public.categories enable row level security;
 alter table public.transactions enable row level security;
 alter table public.goals enable row level security;
 alter table public.goal_contributions enable row level security;
+alter table public.audit_logs enable row level security;
 
 -- 5.1. Policies: profiles
 drop policy if exists "profiles_select" on public.profiles;
@@ -386,12 +673,13 @@ create policy "profiles_select" on public.profiles
   for select using (
     auth.uid() = id
     or public.shares_group_with(id)
+    or public.is_super_admin()
   );
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
-  for update using (auth.uid() = id)
-  with check (auth.uid() = id);
+  for update using (auth.uid() = id or public.is_super_admin())
+  with check (auth.uid() = id or public.is_super_admin());
 
 -- 5.2. Policies: family_groups
 drop policy if exists "family_groups_select" on public.family_groups;
@@ -399,20 +687,21 @@ create policy "family_groups_select" on public.family_groups
   for select using (
     owner_id = auth.uid()
     or public.is_group_member(id)
+    or public.is_super_admin()
   );
 
 drop policy if exists "family_groups_insert" on public.family_groups;
 create policy "family_groups_insert" on public.family_groups
-  for insert with check (auth.uid() = owner_id);
+  for insert with check (auth.uid() = owner_id or public.is_super_admin());
 
 drop policy if exists "family_groups_update_admin" on public.family_groups;
 create policy "family_groups_update_admin" on public.family_groups
-  for update using (public.is_group_admin(id))
-  with check (public.is_group_admin(id));
+  for update using (public.is_group_admin(id) or public.is_super_admin())
+  with check (public.is_group_admin(id) or public.is_super_admin());
 
 drop policy if exists "family_groups_delete_admin" on public.family_groups;
 create policy "family_groups_delete_admin" on public.family_groups
-  for delete using (public.is_group_admin(id));
+  for delete using (public.is_group_admin(id) or public.is_super_admin());
 
 -- 5.3. Policies: family_members
 drop policy if exists "family_members_select" on public.family_members;
@@ -420,29 +709,32 @@ create policy "family_members_select" on public.family_members
   for select using (
     user_id = auth.uid()
     or public.is_group_member(group_id)
+    or public.is_super_admin()
   );
 
 drop policy if exists "family_members_insert_admin" on public.family_members;
 create policy "family_members_insert_admin" on public.family_members
-  for insert with check (public.is_group_admin(group_id));
+  for insert with check (public.is_group_admin(group_id) or public.is_super_admin());
 
 drop policy if exists "family_members_update_admin" on public.family_members;
 create policy "family_members_update_admin" on public.family_members
-  for update using (public.is_group_admin(group_id))
-  with check (public.is_group_admin(group_id));
+  for update using (public.is_group_admin(group_id) or public.is_super_admin())
+  with check (public.is_group_admin(group_id) or public.is_super_admin());
 
 drop policy if exists "family_members_delete" on public.family_members;
 create policy "family_members_delete" on public.family_members
   for delete using (
     public.is_group_admin(group_id)
     or user_id = auth.uid()
+    or public.is_super_admin()
   );
 
 -- 5.4. Policies: categories
 drop policy if exists "categories_select" on public.categories;
 create policy "categories_select" on public.categories
   for select using (
-    (group_id is null and user_id is null)
+    public.is_super_admin()
+    or (group_id is null and user_id is null)
     or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_member(group_id))
   );
@@ -450,21 +742,24 @@ create policy "categories_select" on public.categories
 drop policy if exists "categories_insert" on public.categories;
 create policy "categories_insert" on public.categories
   for insert with check (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "categories_update" on public.categories;
 create policy "categories_update" on public.categories
   for update using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "categories_delete" on public.categories;
 create policy "categories_delete" on public.categories
   for delete using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
@@ -472,7 +767,8 @@ create policy "categories_delete" on public.categories
 drop policy if exists "transactions_select" on public.transactions;
 create policy "transactions_select" on public.transactions
   for select using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (
       group_id is not null
       and public.is_group_member(group_id)
@@ -483,28 +779,34 @@ create policy "transactions_select" on public.transactions
 drop policy if exists "transactions_insert" on public.transactions;
 create policy "transactions_insert" on public.transactions
   for insert with check (
-    user_id = auth.uid()
-    and (
-      group_id is null
-      or public.is_group_member(group_id)
+    public.is_super_admin()
+    or (
+      user_id = auth.uid()
+      and (
+        group_id is null
+        or public.is_group_member(group_id)
+      )
     )
   );
 
 drop policy if exists "transactions_update" on public.transactions;
 create policy "transactions_update" on public.transactions
   for update using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and (user_id = auth.uid() or public.is_group_admin(group_id)))
   )
   with check (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_member(group_id))
   );
 
 drop policy if exists "transactions_delete" on public.transactions;
 create policy "transactions_delete" on public.transactions
   for delete using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and (user_id = auth.uid() or public.is_group_admin(group_id)))
   );
 
@@ -512,32 +814,37 @@ create policy "transactions_delete" on public.transactions
 drop policy if exists "goals_select" on public.goals;
 create policy "goals_select" on public.goals
   for select using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_member(group_id))
   );
 
 drop policy if exists "goals_insert" on public.goals;
 create policy "goals_insert" on public.goals
   for insert with check (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and user_id = auth.uid() and public.is_group_admin(group_id))
   );
 
 drop policy if exists "goals_update" on public.goals;
 create policy "goals_update" on public.goals
   for update using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   )
   with check (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "goals_delete" on public.goals;
 create policy "goals_delete" on public.goals
   for delete using (
-    (group_id is null and user_id = auth.uid())
+    public.is_super_admin()
+    or (group_id is null and user_id = auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
@@ -545,7 +852,8 @@ create policy "goals_delete" on public.goals
 drop policy if exists "goal_contributions_select" on public.goal_contributions;
 create policy "goal_contributions_select" on public.goal_contributions
   for select using (
-    exists (
+    public.is_super_admin()
+    or exists (
       select 1
       from public.goals g
       where g.id = goal_id
@@ -559,22 +867,26 @@ create policy "goal_contributions_select" on public.goal_contributions
 drop policy if exists "goal_contributions_insert" on public.goal_contributions;
 create policy "goal_contributions_insert" on public.goal_contributions
   for insert with check (
-    user_id = auth.uid()
-    and exists (
-      select 1
-      from public.goals g
-      where g.id = goal_id
-        and (
-          (g.group_id is null and g.user_id = auth.uid())
-          or (g.group_id is not null and public.is_group_member(g.group_id))
-        )
+    public.is_super_admin()
+    or (
+      user_id = auth.uid()
+      and exists (
+        select 1
+        from public.goals g
+        where g.id = goal_id
+          and (
+            (g.group_id is null and g.user_id = auth.uid())
+            or (g.group_id is not null and public.is_group_member(g.group_id))
+          )
+      )
     )
   );
 
 drop policy if exists "goal_contributions_delete" on public.goal_contributions;
 create policy "goal_contributions_delete" on public.goal_contributions
   for delete using (
-    user_id = auth.uid()
+    public.is_super_admin()
+    or user_id = auth.uid()
     or exists (
       select 1
       from public.goals g
@@ -582,6 +894,22 @@ create policy "goal_contributions_delete" on public.goal_contributions
         and g.group_id is not null
         and public.is_group_admin(g.group_id)
     )
+  );
+
+-- 5.8. Policies: audit_logs (Imutável: apenas SELECT e INSERT)
+drop policy if exists "audit_logs_select" on public.audit_logs;
+create policy "audit_logs_select" on public.audit_logs
+  for select using (
+    public.is_super_admin()
+    or user_id = auth.uid()
+    or (group_id is not null and public.is_group_admin(group_id))
+  );
+
+drop policy if exists "audit_logs_insert" on public.audit_logs;
+create policy "audit_logs_insert" on public.audit_logs
+  for insert with check (
+    auth.uid() is not null
+    and (user_id = auth.uid() or public.is_super_admin())
   );
 
 -- ----------------------------------------------------------------------------

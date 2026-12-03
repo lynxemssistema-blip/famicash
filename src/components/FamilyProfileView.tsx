@@ -5,6 +5,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  KeyRound,
   LogOut,
   Plus,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
   parseCurrencyInput,
 } from '../lib/format';
 import { getDemoUsers } from '../services/demoService';
+import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
 
 interface FamilyProfileViewProps {
@@ -38,8 +40,11 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
     groups,
     members,
     isGroupAdmin,
+    isSuperAdmin,
+    allProfiles,
     setWorkspaceToGroup,
     updateProfile,
+    completePasswordChange,
     updateGroupBudget,
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
@@ -62,6 +67,9 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
   const [copiedCode, setCopiedCode] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingBudget, setSavingBudget] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
   const isGroup = workspace.type === 'group';
@@ -102,6 +110,28 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar orçamento.', 'error');
     } finally {
       setSavingBudget(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    if (newPasswordInput.length < 6) {
+      showToast('A nova senha deve ter no mínimo 6 caracteres.', 'error');
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      showToast('As duas senhas digitadas não conferem.', 'error');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await completePasswordChange(newPasswordInput);
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao alterar senha.', 'error');
+    } finally {
+      setSavingPassword(false);
     }
   }
 
@@ -405,6 +435,81 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
           </button>
         </form>
       </section>
+
+      {/* CHANGE PASSWORD */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-emerald-600" />
+          <h3 className="text-sm font-bold text-slate-900">Alterar Minha Senha</h3>
+        </div>
+        <form onSubmit={handleChangePassword} className="space-y-2.5">
+          <input
+            type="password"
+            value={newPasswordInput}
+            onChange={(e) => setNewPasswordInput(e.target.value)}
+            placeholder="Nova senha (mín. 6 caracteres)"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <input
+            type="password"
+            value={confirmPasswordInput}
+            onChange={(e) => setConfirmPasswordInput(e.target.value)}
+            placeholder="Confirmar nova senha"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+          <button
+            type="submit"
+            disabled={savingPassword}
+            className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+          >
+            {savingPassword ? 'Atualizando senha...' : 'Atualizar Senha'}
+          </button>
+        </form>
+      </section>
+
+      {/* SUPER ADMIN GLOBAL OVERVIEW */}
+      {isSuperAdmin && (
+        <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-600" />
+              <h3 className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">
+                Painel Super Admin (Acesso Total)
+              </h3>
+            </div>
+            <span className="text-[11px] font-bold text-amber-800">
+              {allProfiles.length} usuários • {groups.length} grupos
+            </span>
+          </div>
+          <p className="text-xs text-amber-900/80 leading-relaxed">
+            Você tem visão irrestrita de todos os grupos familiares, lançamentos, metas e histórico
+            global de auditoria do FamiCash.
+          </p>
+          {allProfiles.length > 0 && (
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+              {allProfiles.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 bg-white border border-amber-200/80 rounded-xl px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{p.full_name || p.email}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{p.email}</p>
+                  </div>
+                  {p.is_super_admin && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                      Super Admin
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* AUDIT HISTORY */}
+      <AuditHistorySection />
 
       {/* DEMO MODE MULTI-USER SWITCHER */}
       {mode === 'demo' && (

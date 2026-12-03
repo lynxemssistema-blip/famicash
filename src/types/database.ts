@@ -8,6 +8,22 @@ export interface Profile {
   email: string;
   avatar_url: string | null;
   monthly_budget_limit: number;
+  is_super_admin?: boolean;
+  must_change_password?: boolean;
+  created_at: string;
+}
+
+export interface AuditLog {
+  id: string;
+  user_id: string | null;
+  actor_email: string;
+  actor_name: string;
+  group_id: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  summary: string;
+  metadata: Record<string, unknown>;
   created_at: string;
 }
 

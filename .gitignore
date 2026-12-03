@@ -1,5 +1,10 @@
 node_modules
 dist
+hostinger-upload
+.agents
+.claude
+agent
+skills-lock.json
 .env
 .env.local
 *.local

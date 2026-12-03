@@ -5,6 +5,7 @@ import { BottomNav } from './components/BottomNav';
 import { ContributeModal } from './components/ContributeModal';
 import { DashboardView } from './components/DashboardView';
 import { FamilyProfileView } from './components/FamilyProfileView';
+import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { GoalFormModal } from './components/GoalFormModal';
 import { GoalsView } from './components/GoalsView';
 import { GroupActionModal } from './components/GroupActionModal';
@@ -17,7 +18,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import type { GoalWithContributions, TransactionWithRelations } from './types/database';
 
 function AppShell() {
-  const { user, isInitializing, activeTab } = useApp();
+  const { user, isInitializing, mustChangePassword, activeTab } = useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
@@ -44,6 +45,15 @@ function AppShell() {
     return (
       <>
         <AuthScreen />
+        <Toast />
+      </>
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <>
+        <ForcePasswordChangeScreen />
         <Toast />
       </>
     );

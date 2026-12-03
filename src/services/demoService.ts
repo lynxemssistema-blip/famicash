@@ -1,6 +1,7 @@
 import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
 import type {
+  AuditLog,
   Category,
   FamilyGroup,
   FamilyMember,
@@ -37,6 +38,7 @@ interface DemoStore {
   transactions: Transaction[];
   goals: Goal[];
   contributions: GoalContribution[];
+  auditLogs: AuditLog[];
 }
 
 let memoryStore: DemoStore | null = null;
@@ -374,7 +376,51 @@ function createInitialSeed(): DemoStore {
     transactions,
     goals,
     contributions,
+    auditLogs: [
+      {
+        id: 'audit-seed-1',
+        user_id: DEMO_USERS.lucas,
+        actor_email: 'lucas@familia.demo',
+        actor_name: 'Lucas Silva',
+        group_id: groupId,
+        action: 'group_created',
+        entity_type: 'family_groups',
+        entity_id: groupId,
+        summary: 'Criou o grupo familiar "Família Silva"',
+        metadata: {},
+        created_at: now,
+      },
+    ],
   };
+}
+
+function appendDemoAudit(
+  store: DemoStore,
+  params: {
+    userId: string | null;
+    groupId?: string | null;
+    action: string;
+    entityType: string;
+    entityId?: string | null;
+    summary: string;
+    metadata?: Record<string, unknown>;
+  }
+): void {
+  if (!Array.isArray(store.auditLogs)) store.auditLogs = [];
+  const profile = params.userId ? store.profiles.find((p) => p.id === params.userId) : undefined;
+  store.auditLogs.unshift({
+    id: uuid(),
+    user_id: params.userId,
+    actor_email: profile?.email ?? '',
+    actor_name: profile?.full_name ?? '',
+    group_id: params.groupId ?? null,
+    action: params.action,
+    entity_type: params.entityType,
+    entity_id: params.entityId ?? null,
+    summary: params.summary,
+    metadata: params.metadata ?? {},
+    created_at: new Date().toISOString(),
+  });
 }
 
 function loadStore(): DemoStore {
@@ -385,6 +431,7 @@ function loadStore(): DemoStore {
       if (raw) {
         const parsed = JSON.parse(raw) as DemoStore;
         if (parsed && Array.isArray(parsed.profiles)) {
+          if (!Array.isArray(parsed.auditLogs)) parsed.auditLogs = [];
           memoryStore = parsed;
           return memoryStore;
         }
@@ -483,8 +530,46 @@ export const demoService: DataService = {
     return { user, needsEmailConfirmation: false };
   },
 
-  async signInWithMagicLink(email: string): Promise<void> {
-    await this.signInWithPassword(email, '');
+  async requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }> {
+    const store = loadStore();
+    const cleanEmail = email.trim().toLowerCase();
+    const idx = store.profiles.findIndex((p) => p.email.toLowerCase() === cleanEmail);
+    if (idx === -1) {
+      return {
+        message:
+          'Se este e-mail estiver cadastrado, enviamos uma senha temporária para você entrar.',
+      };
+    }
+    const temp = 'FC-DEMO-9421';
+    store.profiles[idx] = { ...store.profiles[idx], must_change_password: true };
+    appendDemoAudit(store, {
+      userId: store.profiles[idx].id,
+      action: 'password_recovery_requested',
+      entityType: 'auth',
+      entityId: store.profiles[idx].id,
+      summary: 'Solicitou recuperação de senha (senha temporária emitida)',
+    });
+    saveStore(store);
+    return {
+      message: `Modo Demo: use a senha temporária "${temp}" para entrar e definir sua nova senha.`,
+      demoTempPassword: temp,
+    };
+  },
+
+  async completePasswordChange(userId: string): Promise<Profile> {
+    const store = loadStore();
+    const idx = store.profiles.findIndex((p) => p.id === userId);
+    if (idx === -1) throw new Error('Perfil não encontrado.');
+    store.profiles[idx] = { ...store.profiles[idx], must_change_password: false };
+    appendDemoAudit(store, {
+      userId,
+      action: 'password_changed',
+      entityType: 'auth',
+      entityId: userId,
+      summary: 'Definiu nova senha de acesso',
+    });
+    saveStore(store);
+    return { ...store.profiles[idx] };
   },
 
   async signOut(): Promise<void> {
@@ -513,8 +598,64 @@ export const demoService: DataService = {
     const idx = store.profiles.findIndex((p) => p.id === userId);
     if (idx === -1) throw new Error('Perfil não encontrado.');
     store.profiles[idx] = { ...store.profiles[idx], ...updates };
+    appendDemoAudit(store, {
+      userId,
+      action: 'profile_updated',
+      entityType: 'profiles',
+      entityId: userId,
+      summary: `Atualizou dados do perfil (${store.profiles[idx].full_name})`,
+    });
     saveStore(store);
     return { ...store.profiles[idx] };
+  },
+
+  async getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]> {
+    const store = loadStore();
+    return store.groups.map((group) => {
+      const existing = store.members.find((m) => m.group_id === group.id && m.user_id === userId);
+      return {
+        group: { ...group },
+        membership: existing ?? {
+          id: `super-admin-${group.id}`,
+          group_id: group.id,
+          user_id: userId,
+          role: 'admin',
+          can_view_group_balance: true,
+          joined_at: group.created_at,
+        },
+      };
+    });
+  },
+
+  async getAllProfilesForSuperAdmin(): Promise<Profile[]> {
+    return loadStore().profiles.map((p) => ({ ...p }));
+  },
+
+  async recordAuditLog(input): Promise<void> {
+    const store = loadStore();
+    appendDemoAudit(store, {
+      userId: input.userId,
+      groupId: input.groupId,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      summary: input.summary,
+      metadata: input.metadata,
+    });
+    saveStore(store);
+  },
+
+  async getAuditLogs(limit = 100): Promise<AuditLog[]> {
+    const store = loadStore();
+    const currentId = store.currentUserId;
+    const currentProfile = store.profiles.find((p) => p.id === currentId);
+    const isSuper = Boolean(currentProfile?.is_super_admin);
+    const adminGroupIds = new Set(
+      store.members.filter((m) => m.user_id === currentId && m.role === 'admin').map((m) => m.group_id)
+    );
+    return (store.auditLogs ?? [])
+      .filter((log) => isSuper || log.user_id === currentId || (log.group_id && adminGroupIds.has(log.group_id)))
+      .slice(0, limit);
   },
 
   async getUserGroups(userId: string): Promise<UserGroupMembership[]> {
@@ -549,6 +690,14 @@ export const demoService: DataService = {
     };
     store.groups.push(group);
     store.members.push(membership);
+    appendDemoAudit(store, {
+      userId,
+      groupId: group.id,
+      action: 'group_created',
+      entityType: 'family_groups',
+      entityId: group.id,
+      summary: `Criou o grupo familiar "${group.name}"`,
+    });
     saveStore(store);
     return { group: { ...group }, membership: { ...membership } };
   },
@@ -569,6 +718,14 @@ export const demoService: DataService = {
         role: 'member',
         can_view_group_balance: true,
         joined_at: new Date().toISOString(),
+      });
+      appendDemoAudit(store, {
+        userId,
+        groupId: group.id,
+        action: 'member_joined',
+        entityType: 'family_members',
+        entityId: group.id,
+        summary: `Ingressou no grupo "${group.name}" via convite`,
       });
       saveStore(store);
     }
@@ -709,6 +866,14 @@ export const demoService: DataService = {
       created_at: new Date().toISOString(),
     };
     store.transactions.push(tx);
+    appendDemoAudit(store, {
+      userId,
+      groupId: tx.group_id,
+      action: 'transaction_created',
+      entityType: 'transactions',
+      entityId: tx.id,
+      summary: `Lançou ${tx.type === 'income' ? 'receita' : 'despesa'} "${tx.description}" (R$ ${tx.amount.toFixed(2)})`,
+    });
     saveStore(store);
     return { ...tx };
   },
@@ -828,6 +993,14 @@ export const demoService: DataService = {
       current_amount: updatedCurrent,
       status: updatedCurrent >= goal.target_amount ? 'completed' : 'active',
     };
+    appendDemoAudit(store, {
+      userId,
+      groupId: goal.group_id,
+      action: 'goal_contribution',
+      entityType: 'goal_contributions',
+      entityId: contrib.id,
+      summary: `Contribuiu com R$ ${Number(amount).toFixed(2)} na meta "${goal.title}"`,
+    });
     saveStore(store);
     return { ...contrib };
   },

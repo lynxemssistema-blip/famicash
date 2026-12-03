@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type {
+  AuditLog,
   Category,
   FamilyGroup,
   FamilyMember,
@@ -87,15 +88,53 @@ export const supabaseService: DataService = {
     return { user, needsEmailConfirmation };
   },
 
-  async signInWithMagicLink(email: string): Promise<void> {
+  async requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }> {
     const client = requireClient();
-    const { error } = await client.auth.signInWithOtp({
-      email,
-      options: {
-        emailRedirectTo: window.location.origin,
-      },
+    const { data, error } = await client.functions.invoke('request-temp-password', {
+      body: { email: email.trim().toLowerCase() },
     });
-    if (error) throw translateError(error, 'Não foi possível enviar o link mágico.');
+    if (error) {
+      throw new Error(error.message || 'Não foi possível enviar a senha temporária.');
+    }
+    const payload = data as { ok?: boolean; message?: string; error?: string } | null;
+    if (payload?.error) {
+      throw new Error(payload.error);
+    }
+    return {
+      message:
+        payload?.message ||
+        'Se este e-mail estiver cadastrado, enviamos uma senha temporária para você entrar.',
+    };
+  },
+
+  async completePasswordChange(userId: string, newPassword: string): Promise<Profile> {
+    const client = requireClient();
+    const { error: authErr } = await client.auth.updateUser({ password: newPassword });
+    if (authErr) throw translateError(authErr, 'Não foi possível atualizar a senha.');
+
+    const { data, error } = await client
+      .from('profiles')
+      .update({ must_change_password: false })
+      .eq('id', userId)
+      .select('*')
+      .single();
+
+    if (error) throw translateError(error, 'Senha alterada, mas erro ao atualizar perfil.');
+
+    await this.recordAuditLog({
+      userId,
+      actorEmail: data.email,
+      actorName: data.full_name,
+      action: 'password_changed',
+      entityType: 'auth',
+      entityId: userId,
+      summary: 'Alterou a senha de acesso da conta',
+    }).catch(() => undefined);
+
+    return {
+      ...data,
+      monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+    };
   },
 
   async signOut(): Promise<void> {
@@ -143,6 +182,76 @@ export const supabaseService: DataService = {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
     };
+  },
+
+  async getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]> {
+    const client = requireClient();
+    const [groupsRes, membersRes] = await Promise.all([
+      client.from('family_groups').select('*').order('created_at', { ascending: true }),
+      client.from('family_members').select('*').eq('user_id', userId),
+    ]);
+    if (groupsRes.error) throw translateError(groupsRes.error, 'Erro ao carregar grupos.');
+
+    const memberMap = new Map<string, FamilyMember>();
+    for (const m of membersRes.data ?? []) {
+      memberMap.set(String(m.group_id), m as FamilyMember);
+    }
+
+    return (groupsRes.data ?? []).map((rawGroup) => {
+      const group: FamilyGroup = {
+        ...(rawGroup as FamilyGroup),
+        monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+      };
+      const existing = memberMap.get(group.id);
+      const membership: FamilyMember = existing ?? {
+        id: `super-admin-${group.id}`,
+        group_id: group.id,
+        user_id: userId,
+        role: 'admin',
+        can_view_group_balance: true,
+        joined_at: group.created_at,
+      };
+      return { group, membership };
+    });
+  },
+
+  async getAllProfilesForSuperAdmin(): Promise<Profile[]> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('profiles')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw translateError(error, 'Erro ao carregar usuários.');
+    return (data ?? []).map((p) => ({
+      ...(p as Profile),
+      monthly_budget_limit: Number(p.monthly_budget_limit ?? 0),
+    }));
+  },
+
+  async recordAuditLog(input): Promise<void> {
+    const client = requireClient();
+    await client.from('audit_logs').insert({
+      user_id: input.userId,
+      actor_email: input.actorEmail ?? '',
+      actor_name: input.actorName ?? '',
+      group_id: input.groupId ?? null,
+      action: input.action,
+      entity_type: input.entityType,
+      entity_id: input.entityId ?? null,
+      summary: input.summary,
+      metadata: input.metadata ?? {},
+    });
+  },
+
+  async getAuditLogs(limit = 100): Promise<AuditLog[]> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw translateError(error, 'Erro ao carregar histórico de atividades.');
+    return (data ?? []) as AuditLog[];
   },
 
   async getUserGroups(userId: string): Promise<UserGroupMembership[]> {
@@ -319,7 +428,7 @@ export const supabaseService: DataService = {
   },
 
   async getTransactions(
-    _userId: string,
+    userId: string,
     groupId: string | null,
     period: MonthPeriod
   ): Promise<TransactionWithRelations[]> {
@@ -337,7 +446,7 @@ export const supabaseService: DataService = {
     if (groupId) {
       query = query.eq('group_id', groupId);
     } else {
-      query = query.is('group_id', null);
+      query = query.is('group_id', null).eq('user_id', userId);
     }
 
     const { data, error } = await query;
@@ -399,7 +508,7 @@ export const supabaseService: DataService = {
     if (error) throw translateError(error, 'Erro ao excluir lançamento.');
   },
 
-  async getGoals(_userId: string, groupId: string | null): Promise<GoalWithContributions[]> {
+  async getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]> {
     const client = requireClient();
     let query = client
       .from('goals')
@@ -410,7 +519,7 @@ export const supabaseService: DataService = {
     if (groupId) {
       query = query.eq('group_id', groupId);
     } else {
-      query = query.is('group_id', null);
+      query = query.is('group_id', null).eq('user_id', userId);
     }
 
     const { data, error } = await query;

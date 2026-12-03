@@ -5,6 +5,7 @@ import type { AuthUser, DataService } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
 import { supabaseService } from '../services/supabaseService';
 import type {
+  AuditLog,
   Category,
   FamilyMemberWithProfile,
   Goal,
@@ -49,7 +50,11 @@ interface AppContextValue {
   pendingInviteCode: string | null;
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
+  isSuperAdmin: boolean;
+  mustChangePassword: boolean;
   canViewGroupBalance: boolean;
+  allProfiles: Profile[];
+  auditLogs: AuditLog[];
 
   setActiveTab: (tab: NavTab) => void;
   setWorkspaceToPersonal: () => void;
@@ -64,10 +69,12 @@ interface AppContextValue {
   exitToAuth: () => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
-  signInWithMagicLink: (email: string) => Promise<void>;
+  requestTemporaryPassword: (email: string) => Promise<{ message: string; demoTempPassword?: string }>;
+  completePasswordChange: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
   switchDemoProfile: (userId: string) => Promise<void>;
   resetDemo: () => Promise<void>;
+  refreshAuditLogs: () => Promise<void>;
 
   // Data operations
   refreshWorkspaceData: () => Promise<void>;
@@ -131,6 +138,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
   const [goals, setGoals] = useState<GoalWithContributions[]>([]);
+  const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -159,8 +168,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { type: 'group', group: found.group, membership: found.membership };
   }, [selectedGroupId, groups]);
 
-  const isGroupAdmin = workspace.type === 'group' && workspace.membership.role === 'admin';
+  const isSuperAdmin = Boolean(profile?.is_super_admin);
+  const mustChangePassword = Boolean(profile?.must_change_password);
+  const isGroupAdmin =
+    isSuperAdmin || (workspace.type === 'group' && workspace.membership.role === 'admin');
   const canViewGroupBalance =
+    isSuperAdmin ||
     workspace.type === 'personal' ||
     workspace.membership.role === 'admin' ||
     workspace.membership.can_view_group_balance;
@@ -189,34 +202,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCategories([]);
         setTransactions([]);
         setGoals([]);
+        setAllProfiles([]);
+        setAuditLogs([]);
         return;
       }
 
-      const [loadedProfile, loadedGroups] = await Promise.all([
-        service.getProfile(authUser.id),
-        service.getUserGroups(authUser.id),
+      const loadedProfile = await service.getProfile(authUser.id);
+      const isSuper = Boolean(loadedProfile.is_super_admin);
+
+      const [loadedGroups, loadedAllProfiles] = await Promise.all([
+        isSuper ? service.getAllGroupsForSuperAdmin(authUser.id) : service.getUserGroups(authUser.id),
+        isSuper ? service.getAllProfilesForSuperAdmin() : Promise.resolve([]),
       ]);
+
       setProfile(loadedProfile);
       setGroups(loadedGroups);
+      setAllProfiles(loadedAllProfiles);
     },
     [service]
   );
+
+  const refreshAuditLogs = useCallback(async () => {
+    if (!user) return;
+    try {
+      const logs = await service.getAuditLogs(120);
+      setAuditLogs(logs);
+    } catch {
+      // ignore non-critical audit fetch errors
+    }
+  }, [user, service]);
 
   const refreshWorkspaceData = useCallback(async () => {
     if (!user) return;
     setIsLoadingData(true);
     try {
       const groupId = workspace.type === 'group' ? workspace.group.id : null;
-      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers] = await Promise.all([
-        service.getCategories(user.id, groupId),
-        service.getTransactions(user.id, groupId, period),
-        service.getGoals(user.id, groupId),
-        groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
-      ]);
+      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers, loadedLogs] =
+        await Promise.all([
+          service.getCategories(user.id, groupId),
+          service.getTransactions(user.id, groupId, period),
+          service.getGoals(user.id, groupId),
+          groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
+          service.getAuditLogs(120).catch(() => [] as AuditLog[]),
+        ]);
       setCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
+      setAuditLogs(loadedLogs);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
       showToast(msg, 'error');
@@ -305,13 +338,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const exitToAuth = useCallback(async () => {
+    if (user) {
+      await service
+        .recordAuditLog({
+          userId: user.id,
+          actorEmail: profile?.email ?? user.email,
+          actorName: profile?.full_name ?? '',
+          action: 'logout',
+          entityType: 'auth',
+          entityId: user.id,
+          summary: 'Encerrou a sessão no aplicativo',
+        })
+        .catch(() => undefined);
+    }
     await service.signOut();
     setUser(null);
     setProfile(null);
     setGroups([]);
+    setAllProfiles([]);
+    setAuditLogs([]);
     setWorkspaceToPersonal();
     setActiveTab('home');
-  }, [service, setWorkspaceToPersonal]);
+  }, [user, profile, service, setWorkspaceToPersonal]);
 
   const signInWithPassword = useCallback(
     async (email: string, password: string) => {
@@ -321,6 +369,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
       const logged = await activeSvc.signInWithPassword(email, password);
+      await activeSvc
+        .recordAuditLog({
+          userId: logged.id,
+          actorEmail: logged.email,
+          action: 'login',
+          entityType: 'auth',
+          entityId: logged.id,
+          summary: 'Entrou na conta com e-mail e senha',
+        })
+        .catch(() => undefined);
       setUser(logged);
     },
     []
@@ -334,15 +392,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
     const res = await activeSvc.signUp(email, password, fullName);
     if (res.user && !res.needsEmailConfirmation) {
+      await activeSvc
+        .recordAuditLog({
+          userId: res.user.id,
+          actorEmail: res.user.email,
+          actorName: fullName,
+          action: 'signup',
+          entityType: 'auth',
+          entityId: res.user.id,
+          summary: 'Cadastrou nova conta no FamiCash',
+        })
+        .catch(() => undefined);
       setUser(res.user);
     }
     return { needsEmailConfirmation: res.needsEmailConfirmation };
   }, []);
 
-  const signInWithMagicLink = useCallback(async (email: string) => {
+  const requestTemporaryPassword = useCallback(async (email: string) => {
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
-    await activeSvc.signInWithMagicLink(email);
+    return activeSvc.requestTemporaryPassword(email);
   }, []);
+
+  const completePasswordChange = useCallback(
+    async (newPassword: string) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const updated = await service.completePasswordChange(user.id, newPassword);
+      setProfile(updated);
+      await refreshAuditLogs();
+      showToast('Nova senha definida com sucesso!');
+    },
+    [user, service, refreshAuditLogs, showToast]
+  );
 
   const signOut = useCallback(async () => {
     await exitToAuth();
@@ -385,24 +465,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (name: string, monthlyBudgetLimit: number) => {
       if (!user) return;
       const created = await service.createGroup(user.id, name, monthlyBudgetLimit);
-      const updatedGroups = await service.getUserGroups(user.id);
+      const updatedGroups = isSuperAdmin
+        ? await service.getAllGroupsForSuperAdmin(user.id)
+        : await service.getUserGroups(user.id);
       setGroups(updatedGroups);
       setWorkspaceToGroup(created.group.id);
       showToast(`Grupo "${created.group.name}" criado! Código: ${created.group.invite_code}`);
     },
-    [user, service, setWorkspaceToGroup, showToast]
+    [user, service, isSuperAdmin, setWorkspaceToGroup, showToast]
   );
 
   const joinGroup = useCallback(
     async (inviteCode: string) => {
       if (!user) return;
       const groupId = await service.joinGroupByCode(user.id, inviteCode);
-      const updatedGroups = await service.getUserGroups(user.id);
+      const updatedGroups = isSuperAdmin
+        ? await service.getAllGroupsForSuperAdmin(user.id)
+        : await service.getUserGroups(user.id);
       setGroups(updatedGroups);
       setWorkspaceToGroup(groupId);
       showToast('Você entrou no grupo familiar!');
     },
-    [user, service, setWorkspaceToGroup, showToast]
+    [user, service, isSuperAdmin, setWorkspaceToGroup, showToast]
   );
 
   const updateGroupBudget = useCallback(
@@ -566,7 +650,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     pendingInviteCode,
     toast,
     isGroupAdmin,
+    isSuperAdmin,
+    mustChangePassword,
     canViewGroupBalance,
+    allProfiles,
+    auditLogs,
     setActiveTab,
     setWorkspaceToPersonal,
     setWorkspaceToGroup,
@@ -578,10 +666,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     exitToAuth,
     signInWithPassword,
     signUp,
-    signInWithMagicLink,
+    requestTemporaryPassword,
+    completePasswordChange,
     signOut,
     switchDemoProfile,
     resetDemo,
+    refreshAuditLogs,
     refreshWorkspaceData,
     updateProfile,
     createGroup,

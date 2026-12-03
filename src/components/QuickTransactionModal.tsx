@@ -22,6 +22,7 @@ export function QuickTransactionModal({
     categories,
     user,
     isGroupAdmin,
+    isSuperAdmin,
     addTransaction,
     editTransaction,
     removeTransaction,
@@ -42,6 +43,7 @@ export function QuickTransactionModal({
   const isEditing = Boolean(editingTransaction);
   const canModify =
     !editingTransaction ||
+    isSuperAdmin ||
     editingTransaction.user_id === user?.id ||
     (editingTransaction.group_id !== null && isGroupAdmin);
 

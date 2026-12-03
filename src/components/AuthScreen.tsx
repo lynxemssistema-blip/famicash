@@ -14,7 +14,6 @@ import {
   Smartphone,
   Sparkles,
   Target,
-  UserCheck,
   Users,
   Wallet,
   Zap,
@@ -22,7 +21,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 
-type AuthTab = 'login' | 'signup' | 'magic';
+type AuthTab = 'login' | 'signup' | 'recover';
 
 const PAIN_POINTS = [
   {
@@ -118,14 +117,13 @@ export function AuthScreen() {
   const {
     signInWithPassword,
     signUp,
-    signInWithMagicLink,
+    requestTemporaryPassword,
     enterDemoMode,
     pendingInviteCode,
     showToast,
   } = useApp();
 
   const [tab, setTab] = useState<AuthTab>('login');
-  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -161,15 +159,13 @@ export function AuthScreen() {
         }
         await signInWithPassword(email.trim(), password);
       } else if (tab === 'signup') {
-        if (!fullName.trim()) {
-          setErrorMsg('Informe seu nome completo.');
-          return;
-        }
         if (password.length < 6) {
           setErrorMsg('A senha deve ter no mínimo 6 caracteres.');
           return;
         }
-        const res = await signUp(email.trim(), password, fullName.trim());
+        const cleanEmail = email.trim();
+        const derivedName = cleanEmail.split('@')[0] || 'Usuário';
+        const res = await signUp(cleanEmail, password, derivedName);
         if (res.needsEmailConfirmation) {
           setInfoMsg(
             'Conta criada! Verifique sua caixa de entrada para confirmar o e-mail e fazer login.'
@@ -177,8 +173,10 @@ export function AuthScreen() {
           setTab('login');
         }
       } else {
-        await signInWithMagicLink(email.trim());
-        setInfoMsg('Link mágico enviado! Verifique seu e-mail para entrar com um clique.');
+        const res = await requestTemporaryPassword(email.trim());
+        setInfoMsg(res.message);
+        setPassword('');
+        setTab('login');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível autenticar.';
@@ -299,60 +297,50 @@ export function AuthScreen() {
                     ? 'Acesse sua conta'
                     : tab === 'signup'
                     ? 'Crie sua conta gratuita'
-                    : 'Entrar com Link Mágico'}
+                    : 'Recuperar senha por e-mail'}
                 </h2>
                 <p className="text-xs text-slate-500">
                   {tab === 'signup'
-                    ? 'Comece no espaço individual e convide sua família quando quiser.'
+                    ? 'Cadastro simples apenas com seu e-mail e senha.'
+                    : tab === 'recover'
+                    ? 'Enviaremos uma senha temporária para você entrar e definir sua nova senha.'
                     : 'Seu espaço individual e seus grupos familiares no mesmo lugar.'}
                 </p>
               </div>
 
-              {/* Tabs */}
-              <div className="grid grid-cols-3 bg-slate-100 p-1 rounded-2xl text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('login');
-                    setErrorMsg(null);
-                  }}
-                  className={`py-2.5 rounded-xl transition-all ${
-                    tab === 'login'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  Entrar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('signup');
-                    setErrorMsg(null);
-                  }}
-                  className={`py-2.5 rounded-xl transition-all ${
-                    tab === 'signup'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  Criar Conta
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('magic');
-                    setErrorMsg(null);
-                  }}
-                  className={`py-2.5 rounded-xl transition-all ${
-                    tab === 'magic'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
-                >
-                  Link Mágico
-                </button>
-              </div>
+              {/* Tabs (Entrar e Criar Conta) */}
+              {tab !== 'recover' && (
+                <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-2xl text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      setErrorMsg(null);
+                    }}
+                    className={`py-2.5 rounded-xl transition-all ${
+                      tab === 'login'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    Entrar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('signup');
+                      setErrorMsg(null);
+                    }}
+                    className={`py-2.5 rounded-xl transition-all ${
+                      tab === 'signup'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    Criar Conta
+                  </button>
+                </div>
+              )}
 
               {!isSupabaseConfigured && (
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-900 leading-relaxed">
@@ -375,25 +363,6 @@ export function AuthScreen() {
               )}
 
               <form onSubmit={handleSubmit} className="space-y-3">
-                {tab === 'signup' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nome completo
-                    </label>
-                    <div className="relative">
-                      <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Ex.: Maria Silva"
-                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        required
-                      />
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail</label>
                   <div className="relative">
@@ -409,16 +378,31 @@ export function AuthScreen() {
                   </div>
                 </div>
 
-                {tab !== 'magic' && (
+                {tab !== 'recover' && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Senha</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">Senha</label>
+                      {tab === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTab('recover');
+                            setErrorMsg(null);
+                            setInfoMsg(null);
+                          }}
+                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                        >
+                          Esqueci minha senha
+                        </button>
+                      )}
+                    </div>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Mínimo 6 caracteres"
+                        placeholder={tab === 'signup' ? 'Mínimo 6 caracteres' : 'Sua senha'}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         required
                       />
@@ -438,10 +422,23 @@ export function AuthScreen() {
                       ? 'Entrar na minha conta'
                       : tab === 'signup'
                       ? 'Criar minha conta'
-                      : 'Enviar link de acesso'}
+                      : 'Enviar senha temporária por e-mail'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
+
+                {tab === 'recover' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      setErrorMsg(null);
+                    }}
+                    className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  >
+                    Voltar para o login
+                  </button>
+                )}
               </form>
 
               <div className="relative flex py-0.5 items-center">

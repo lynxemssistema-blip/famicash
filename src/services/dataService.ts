@@ -1,4 +1,5 @@
 import type {
+  AuditLog,
   Category,
   FamilyGroup,
   FamilyMemberWithProfile,
@@ -25,13 +26,32 @@ export interface DataService {
   getCurrentUser(): Promise<AuthUser | null>;
   signInWithPassword(email: string, password: string): Promise<AuthUser>;
   signUp(email: string, password: string, fullName: string): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean }>;
-  signInWithMagicLink(email: string): Promise<void>;
+  requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }>;
+  completePasswordChange(userId: string, newPassword: string): Promise<Profile>;
   signOut(): Promise<void>;
   onAuthStateChange(callback: (user: AuthUser | null) => void): () => void;
 
   // Profile
   getProfile(userId: string): Promise<Profile>;
   updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
+
+  // Super Admin
+  getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]>;
+  getAllProfilesForSuperAdmin(): Promise<Profile[]>;
+
+  // Audit History
+  recordAuditLog(input: {
+    userId: string;
+    actorEmail?: string;
+    actorName?: string;
+    groupId?: string | null;
+    action: string;
+    entityType: string;
+    entityId?: string | null;
+    summary: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void>;
+  getAuditLogs(limit?: number): Promise<AuditLog[]>;
 
   // Groups & Members
   getUserGroups(userId: string): Promise<UserGroupMembership[]>;

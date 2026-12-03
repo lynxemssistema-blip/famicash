@@ -107,10 +107,11 @@ export function getInitials(name: string | null | undefined): string {
 }
 
 export function buildInviteLink(inviteCode: string): string {
-  if (typeof window === 'undefined') {
-    return `/?invite=${encodeURIComponent(inviteCode)}`;
-  }
-  return `${window.location.origin}/?invite=${encodeURIComponent(inviteCode)}`;
+  const configuredUrl = import.meta.env.VITE_APP_URL?.trim().replace(/\/+$/, '');
+  const baseUrl =
+    configuredUrl ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://famicash.lynxems.com.br');
+  return `${baseUrl}/?invite=${encodeURIComponent(inviteCode)}`;
 }
 
 export function buildWhatsAppShareUrl(groupName: string, inviteCode: string): string {
