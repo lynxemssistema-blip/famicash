@@ -1,0 +1,73 @@
+export interface CompressedReceiptImage {
+  base64: string;
+  mimeType: 'image/jpeg';
+  previewDataUrl: string;
+}
+
+const MAX_RAW_SIZE_BYTES = 15 * 1024 * 1024;
+
+function loadImageFromFile(file: File): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; cleanup: () => void }> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+        cleanup: () => URL.revokeObjectURL(objectUrl),
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Não foi possível abrir a imagem selecionada.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export async function compressReceiptImage(
+  file: File,
+  maxDimension = 1280,
+  quality = 0.82
+): Promise<CompressedReceiptImage> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
+  }
+  if (file.size > MAX_RAW_SIZE_BYTES) {
+    throw new Error('A foto excede o limite de 15 MB.');
+  }
+
+  const loaded = await loadImageFromFile(file);
+  try {
+    const scale = Math.min(1, maxDimension / Math.max(loaded.width, loaded.height, 1));
+    const targetW = Math.max(1, Math.round(loaded.width * scale));
+    const targetH = Math.max(1, Math.round(loaded.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Não foi possível preparar a imagem para leitura.');
+    }
+
+    // White background prevents transparent PNGs/WebPs from turning black in JPEG
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    loaded.draw(ctx, targetW, targetH);
+
+    const previewDataUrl = canvas.toDataURL('image/jpeg', quality);
+    const commaIdx = previewDataUrl.indexOf(',');
+    const base64 = commaIdx >= 0 ? previewDataUrl.slice(commaIdx + 1) : previewDataUrl;
+
+    return {
+      base64,
+      mimeType: 'image/jpeg',
+      previewDataUrl,
+    };
+  } finally {
+    loaded.cleanup();
+  }
+}

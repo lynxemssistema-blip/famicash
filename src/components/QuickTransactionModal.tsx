@@ -1,22 +1,28 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Lock, Share2, Trash2, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Camera, ImagePlus, Loader2, Lock, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getTodayISO, parseCurrencyInput } from '../lib/format';
+import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
 import type { TransactionType, TransactionWithRelations } from '../types/database';
 import { CategoryIcon } from './CategoryIcon';
 
 interface QuickTransactionModalProps {
   open: boolean;
   editingTransaction: TransactionWithRelations | null;
+  initialReceiptFile?: File | null;
+  onClearInitialReceiptFile?: () => void;
   onClose: () => void;
 }
 
 export function QuickTransactionModal({
   open,
   editingTransaction,
+  initialReceiptFile = null,
+  onClearInitialReceiptFile,
   onClose,
 }: QuickTransactionModalProps) {
   const {
+    mode,
     workspace,
     groups,
     categories,
@@ -39,6 +45,12 @@ export function QuickTransactionModal({
   const [categoryId, setCategoryId] = useState<string>('');
   const [date, setDate] = useState(getTodayISO());
   const [submitting, setSubmitting] = useState(false);
+
+  const [scanning, setScanning] = useState(false);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<ReceiptScanResult | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   const isEditing = Boolean(editingTransaction);
   const canModify =
@@ -73,7 +85,73 @@ export function QuickTransactionModal({
       setCategoryId('');
       setDate(getTodayISO());
     }
+    setScanning(false);
+    setScanPreviewUrl(null);
+    setScanResult(null);
   }, [open, editingTransaction, workspace, groups]);
+
+  const handleScanFile = useCallback(
+    async (file: File) => {
+      setScanning(true);
+      setScanResult(null);
+      try {
+        const { result, previewDataUrl } = await scanReceipt({
+          file,
+          categories,
+          mode,
+        });
+        setScanPreviewUrl(previewDataUrl);
+        setScanResult(result);
+
+        if (!result.is_receipt) {
+          showToast(
+            'A foto não parece ser um cupom ou comprovante. Preencha manualmente ou tente outra foto.',
+            'info'
+          );
+          return;
+        }
+
+        setType(result.type);
+        if (result.amount > 0) {
+          setAmountRaw(result.amount.toFixed(2).replace('.', ','));
+        }
+        if (result.description) {
+          setDescription(result.description);
+        }
+        if (result.category_id) {
+          setCategoryId(result.category_id);
+        }
+        if (result.transaction_date) {
+          setDate(result.transaction_date);
+        }
+        showToast('Notinha lida pela IA! Confira os dados e confirme.', 'success');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Não foi possível ler a foto da notinha.',
+          'error'
+        );
+      } finally {
+        setScanning(false);
+      }
+    },
+    [categories, mode, showToast]
+  );
+
+  useEffect(() => {
+    if (open && !editingTransaction && initialReceiptFile) {
+      const fileToScan = initialReceiptFile;
+      onClearInitialReceiptFile?.();
+      handleScanFile(fileToScan);
+    }
+  }, [open, editingTransaction, initialReceiptFile, onClearInitialReceiptFile, handleScanFile]);
+
+  function onFileInputChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      handleScanFile(file);
+    }
+  }
 
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === type),
@@ -170,6 +248,118 @@ export function QuickTransactionModal({
         {!canModify && (
           <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3.5 py-2.5">
             Apenas o autor do lançamento ou o administrador do grupo pode editar ou excluir este registro.
+          </div>
+        )}
+
+        {/* AI Receipt Scanner Bar (only when creating) */}
+        {!isEditing && (
+          <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 to-teal-50/70 p-3 space-y-2.5">
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={onFileInputChange}
+              className="hidden"
+            />
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              onChange={onFileInputChange}
+              className="hidden"
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  {scanning ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-emerald-950 truncate">
+                    {scanning ? 'Agente IA lendo notinha...' : 'Ler notinha com IA'}
+                  </p>
+                  <p className="text-[10px] text-emerald-800/80 truncate">
+                    Preenche valor, data, local e categoria automaticamente
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Foto</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => galleryInputRef.current?.click()}
+                  aria-label="Escolher da galeria"
+                  className="px-2.5 py-2 rounded-xl bg-white border border-emerald-200 hover:bg-emerald-50 disabled:opacity-50 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {scanResult && (
+              <div className="bg-white rounded-xl border border-emerald-200/80 p-2.5 flex items-start gap-2.5">
+                {scanPreviewUrl && (
+                  <img
+                    src={scanPreviewUrl}
+                    alt="Prévia da notinha"
+                    className="w-11 h-14 object-cover rounded-lg border border-slate-200 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        !scanResult.is_receipt || scanResult.confidence === 'low'
+                          ? 'bg-rose-100 text-rose-700'
+                          : scanResult.confidence === 'high'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {!scanResult.is_receipt
+                        ? 'Não parece um cupom'
+                        : scanResult.confidence === 'high'
+                        ? 'Alta confiança'
+                        : scanResult.confidence === 'medium'
+                        ? 'Confira os dados'
+                        : 'Baixa confiança — revise'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="text-[10px] font-bold text-emerald-700 hover:underline"
+                    >
+                      Nova foto
+                    </button>
+                  </div>
+                  {scanResult.items_summary && (
+                    <p className="text-[11px] text-slate-600 leading-snug">
+                      {scanResult.items_summary}
+                    </p>
+                  )}
+                  {scanResult.warning && (
+                    <p className="text-[11px] text-amber-700 font-medium leading-snug">
+                      {scanResult.warning}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

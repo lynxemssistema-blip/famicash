@@ -25,6 +25,7 @@ function AppShell() {
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionWithRelations | null>(null);
+  const [pendingReceiptFile, setPendingReceiptFile] = useState<File | null>(null);
 
   const [goalFormOpen, setGoalFormOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<GoalWithContributions | null>(null);
@@ -61,6 +62,13 @@ function AppShell() {
 
   function openNewTx() {
     setEditingTx(null);
+    setPendingReceiptFile(null);
+    setQuickAddOpen(true);
+  }
+
+  function openScanReceipt(file: File) {
+    setEditingTx(null);
+    setPendingReceiptFile(file);
     setQuickAddOpen(true);
   }
 
@@ -87,6 +95,7 @@ function AppShell() {
         {activeTab === 'home' && (
           <DashboardView
             onOpenQuickAdd={openNewTx}
+            onScanReceiptFile={openScanReceipt}
             onEditTransaction={openEditTx}
             onContributeGoal={setContributeGoal}
           />
@@ -120,9 +129,12 @@ function AppShell() {
       <QuickTransactionModal
         open={quickAddOpen}
         editingTransaction={editingTx}
+        initialReceiptFile={pendingReceiptFile}
+        onClearInitialReceiptFile={() => setPendingReceiptFile(null)}
         onClose={() => {
           setQuickAddOpen(false);
           setEditingTx(null);
+          setPendingReceiptFile(null);
         }}
       />
 

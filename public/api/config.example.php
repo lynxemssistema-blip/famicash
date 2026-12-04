@@ -9,4 +9,6 @@ return [
     'SMTP_FROM_EMAIL' => 'suporte@seu-dominio.com.br',
     'SMTP_FROM_NAME' => 'FamiCash',
     'APP_URL' => 'https://famicash.lynxems.com.br',
+    'GEMINI_API_KEY' => 'sua_chave_google_ai_studio',
+    'GEMINI_MODEL' => 'gemini-2.5-flash',
 ];

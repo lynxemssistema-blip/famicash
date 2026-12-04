@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { calculateGoalProgress, calculateMonthlySummary, filterTransactionsByMonth } from '../lib/finance';
 import { formatCurrency, formatDateBR, getCurrentMonthPeriod, parseCurrencyInput } from '../lib/format';
 import { DEMO_USERS, demoService, resetDemoData } from '../services/demoService';
-import type { Transaction } from '../types/database';
+import { normalizeReceiptResult } from '../services/receiptScanner';
+import type { Category, Transaction } from '../types/database';
 
 describe('Formatação PT-BR e Parse de Moeda/Data', () => {
   it('formata valores em Real (BRL) corretamente', () => {
@@ -138,5 +139,76 @@ describe('Isolamento Multi-usuário e Permissões no Modo Demo', () => {
     const updatedGoals = await demoService.getGoals(user!.id, joinedGroupId);
     const updated = updatedGoals.find((g) => g.id === targetGoal.id)!;
     expect(updated.current_amount).toBe(before + 250);
+  });
+});
+
+describe('Normalização da Leitura de Notinhas (Agente IA)', () => {
+  const sampleCategories: Category[] = [
+    { id: 'cat-market', group_id: null, user_id: null, name: 'Supermercado', type: 'expense', icon: 'shopping-cart' },
+    { id: 'cat-food', group_id: null, user_id: null, name: 'Alimentação', type: 'expense', icon: 'utensils' },
+    { id: 'cat-salary', group_id: null, user_id: null, name: 'Salário', type: 'income', icon: 'briefcase' },
+  ];
+
+  it('normaliza corretamente retorno válido de despesa', () => {
+    const res = normalizeReceiptResult(
+      {
+        is_receipt: true,
+        description: 'Supermercado Assaí',
+        amount: 243.678,
+        transaction_date: '2026-12-03',
+        type: 'expense',
+        category_id: 'cat-market',
+        confidence: 'high',
+        items_summary: 'Compras gerais no débito',
+        warning: '',
+      },
+      sampleCategories,
+      '2026-12-01'
+    );
+
+    expect(res.is_receipt).toBe(true);
+    expect(res.amount).toBe(243.68);
+    expect(res.transaction_date).toBe('2026-12-03');
+    expect(res.category_id).toBe('cat-market');
+    expect(res.confidence).toBe('high');
+  });
+
+  it('aplica fallback de data, categoria e valor positivo quando IA retorna campos inválidos', () => {
+    const res = normalizeReceiptResult(
+      {
+        is_receipt: true,
+        description: '',
+        amount: -10,
+        transaction_date: '03/12/2026',
+        type: 'expense',
+        category_id: 'cat-salary', // tipo errado para expense
+        confidence: 'medium',
+      },
+      sampleCategories,
+      '2026-12-03'
+    );
+
+    expect(res.amount).toBe(0);
+    expect(res.transaction_date).toBe('2026-12-03');
+    expect(res.category_id).toBe('cat-market');
+    expect(res.description).toBe('Despesa da notinha');
+  });
+
+  it('preserva sinalização quando a foto não é um cupom fiscal', () => {
+    const res = normalizeReceiptResult(
+      {
+        is_receipt: false,
+        description: '',
+        amount: 0,
+        confidence: 'low',
+        warning: 'Foto fora de foco',
+      },
+      sampleCategories,
+      '2026-12-03'
+    );
+
+    expect(res.is_receipt).toBe(false);
+    expect(res.confidence).toBe('low');
+    expect(res.warning).toBe('Foto fora de foco');
   });
 });

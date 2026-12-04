@@ -1,4 +1,5 @@
-import { ChevronRight, Plus, ReceiptText } from 'lucide-react';
+import { useRef, type ChangeEvent } from 'react';
+import { Camera, ChevronRight, Plus, ReceiptText, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { GoalWithContributions, TransactionWithRelations } from '../types/database';
 import { FinancialThermometer } from './FinancialThermometer';
@@ -7,23 +8,67 @@ import { TransactionFeedItem } from './TransactionFeedItem';
 
 interface DashboardViewProps {
   onOpenQuickAdd: () => void;
+  onScanReceiptFile: (file: File) => void;
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
 }
 
 export function DashboardView({
   onOpenQuickAdd,
+  onScanReceiptFile,
   onEditTransaction,
   onContributeGoal,
 }: DashboardViewProps) {
   const { workspace, transactions, setActiveTab, isLoadingData } = useApp();
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const isGroup = workspace.type === 'group';
   const recentTransactions = transactions.slice(0, 6);
 
+  function handleCameraPick(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      onScanReceiptFile(file);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <FinancialThermometer />
+
+      {/* AI Receipt Scanner Quick Action */}
+      <div>
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleCameraPick}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => cameraInputRef.current?.click()}
+          className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] text-white p-3.5 shadow-md shadow-emerald-600/20 flex items-center justify-between gap-3 transition-all text-left"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Camera className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold leading-tight flex items-center gap-1.5">
+                <span>Escanear Notinha com IA</span>
+                <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+              </p>
+              <p className="text-[11px] text-emerald-50/90 truncate mt-0.5">
+                Tire foto do cupom fiscal e o app preenche a despesa na hora
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-emerald-100 shrink-0" />
+        </button>
+      </div>
 
       <GoalsCarousel
         onContribute={onContributeGoal}
