@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { getInitials } from '../lib/format';
 
 interface AvatarProps {
@@ -24,6 +25,12 @@ function pickColor(name: string): string {
 }
 
 export function Avatar({ name, avatarUrl, size = 'sm' }: AvatarProps) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [avatarUrl]);
+
   const sizeClass =
     size === 'xs'
       ? 'w-5 h-5 text-[10px]'
@@ -33,11 +40,12 @@ export function Avatar({ name, avatarUrl, size = 'sm' }: AvatarProps) {
       ? 'w-10 h-10 text-sm'
       : 'w-12 h-12 text-base';
 
-  if (avatarUrl) {
+  if (avatarUrl && !imgError) {
     return (
       <img
         src={avatarUrl}
         alt={name ?? 'Avatar'}
+        onError={() => setImgError(true)}
         className={`${sizeClass} rounded-full object-cover shrink-0 border border-slate-200`}
       />
     );

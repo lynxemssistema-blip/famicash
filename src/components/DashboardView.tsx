@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   ChevronRight,
+  FileBarChart2,
   Landmark,
   Plus,
   ReceiptText,
@@ -20,6 +21,7 @@ interface DashboardViewProps {
   onOpenQuickAdd: () => void;
   onScanReceiptFile: (file: File) => void;
   onOpenReconciliation: () => void;
+  onOpenReports: () => void;
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onViewReceipt: (tx: TransactionWithRelations) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
@@ -29,6 +31,7 @@ export function DashboardView({
   onOpenQuickAdd,
   onScanReceiptFile,
   onOpenReconciliation,
+  onOpenReports,
   onEditTransaction,
   onViewReceipt,
   onContributeGoal,
@@ -128,6 +131,28 @@ export function DashboardView({
           </div>
         </div>
         <ChevronRight className="w-4 h-4 text-sky-600 shrink-0" />
+      </button>
+
+      {/* Financial Reports Quick Action */}
+      <button
+        type="button"
+        onClick={onOpenReports}
+        className="w-full rounded-2xl bg-white hover:bg-violet-50/70 active:scale-[0.99] border border-violet-200/80 p-3.5 shadow-xs flex items-center justify-between gap-3 transition-all text-left"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+            <FileBarChart2 className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900 truncate">
+              Emitir Relatórios Financeiros
+            </p>
+            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+              Por categoria, descrição ou pessoa • PDF, Excel (CSV) e WhatsApp
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-violet-600 shrink-0" />
       </button>
 
       {/* Upcoming Financings, Debt Installments & Recurring Bills */}

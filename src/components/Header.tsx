@@ -1,13 +1,15 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, LogOut, Sparkles, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMonthYear } from '../lib/format';
+import { Avatar } from './Avatar';
 
 interface HeaderProps {
   onOpenSwitcher: () => void;
 }
 
 export function Header({ onOpenSwitcher }: HeaderProps) {
-  const { workspace, period, changeMonth, mode, profile, isSuperAdmin, signOut } = useApp();
+  const { workspace, period, changeMonth, mode, profile, isSuperAdmin, setActiveTab, signOut } =
+    useApp();
 
   const isPersonal = workspace.type === 'personal';
 
@@ -61,11 +63,20 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
                 Demo
               </span>
             ) : (
-              !isSuperAdmin && (
-                <span className="hidden sm:inline text-xs font-medium text-slate-500 max-w-[90px] truncate">
-                  {profile?.full_name?.split(' ')[0]}
-                </span>
-              )
+              <button
+                type="button"
+                onClick={() => setActiveTab('family')}
+                title="Meu perfil"
+                aria-label="Abrir meu perfil"
+                className="inline-flex items-center gap-1.5 rounded-full hover:opacity-85 transition-opacity"
+              >
+                <Avatar name={profile?.full_name} avatarUrl={profile?.avatar_url} size="sm" />
+                {!isSuperAdmin && profile?.full_name && (
+                  <span className="hidden sm:inline text-xs font-medium text-slate-600 max-w-[90px] truncate">
+                    {profile.full_name.split(' ')[0]}
+                  </span>
+                )}
+              </button>
             )}
             <button
               type="button"

@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Camera,
   Check,
   Copy,
   Crown,
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   LogOut,
   Plus,
   RefreshCw,
@@ -23,6 +25,7 @@ import {
   formatCurrency,
   parseCurrencyInput,
 } from '../lib/format';
+import { compressAvatarImage } from '../lib/imageCompress';
 import { getDemoUsers } from '../services/demoService';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
@@ -71,6 +74,8 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
   const isGroup = workspace.type === 'group';
@@ -133,6 +138,39 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
       showToast(err instanceof Error ? err.message : 'Erro ao alterar senha.', 'error');
     } finally {
       setSavingPassword(false);
+    }
+  }
+
+  async function handleAvatarSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSavingAvatar(true);
+    try {
+      const avatarDataUrl = await compressAvatarImage(file);
+      await updateProfile({ avatar_url: avatarDataUrl });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Não foi possível salvar a foto de perfil.',
+        'error'
+      );
+    } finally {
+      setSavingAvatar(false);
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    if (!profile?.avatar_url) return;
+    setSavingAvatar(true);
+    try {
+      await updateProfile({ avatar_url: null });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Não foi possível remover a foto de perfil.',
+        'error'
+      );
+    } finally {
+      setSavingAvatar(false);
     }
   }
 
@@ -397,13 +435,68 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
 
       {/* PERSONAL PROFILE */}
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <input
+          ref={avatarInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleAvatarSelected}
+          className="hidden"
+        />
+
         <div className="flex items-center gap-3">
-          <Avatar name={profile?.full_name} avatarUrl={profile?.avatar_url} size="md" />
-          <div className="min-w-0">
+          <button
+            type="button"
+            disabled={savingAvatar}
+            onClick={() => avatarInputRef.current?.click()}
+            title={profile?.avatar_url ? 'Alterar foto de perfil' : 'Adicionar foto de perfil'}
+            aria-label={profile?.avatar_url ? 'Alterar foto de perfil' : 'Adicionar foto de perfil'}
+            className="relative group shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <Avatar name={profile?.full_name} avatarUrl={profile?.avatar_url} size="lg" />
+            <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-600 text-white border-2 border-white flex items-center justify-center shadow-xs group-hover:bg-emerald-700">
+              {savingAvatar ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Camera className="w-3 h-3" />
+              )}
+            </span>
+          </button>
+
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-bold text-slate-900 truncate">
               {profile?.full_name || 'Minha Conta'}
             </h3>
             <p className="text-xs text-slate-500 truncate">{profile?.email}</p>
+
+            <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+              <button
+                type="button"
+                disabled={savingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold transition-colors disabled:opacity-50"
+              >
+                <Camera className="w-3 h-3" />
+                <span>
+                  {savingAvatar
+                    ? 'Salvando...'
+                    : profile?.avatar_url
+                    ? 'Alterar foto'
+                    : 'Adicionar foto'}
+                </span>
+              </button>
+
+              {profile?.avatar_url && (
+                <button
+                  type="button"
+                  disabled={savingAvatar}
+                  onClick={handleRemoveAvatar}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Remover</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

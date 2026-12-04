@@ -7,6 +7,7 @@ import { BottomNav } from './components/BottomNav';
 import { ContributeModal } from './components/ContributeModal';
 import { DashboardView } from './components/DashboardView';
 import { FamilyProfileView } from './components/FamilyProfileView';
+import { FinancialReportModal } from './components/FinancialReportModal';
 import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { GoalFormModal } from './components/GoalFormModal';
 import { GroupActionModal } from './components/GroupActionModal';
@@ -19,6 +20,7 @@ import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
 import { Toast } from './components/Toast';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
+import type { ReportFilter } from './lib/reports';
 import type {
   BankAccount,
   GoalWithContributions,
@@ -42,6 +44,10 @@ function AppShell() {
   const [contributeGoal, setContributeGoal] = useState<GoalWithContributions | null>(null);
 
   const [reconciliationOpen, setReconciliationOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportInitialFilter, setReportInitialFilter] = useState<Partial<ReportFilter> | undefined>(
+    undefined
+  );
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
   const [scheduledModalOpen, setScheduledModalOpen] = useState(false);
@@ -123,6 +129,11 @@ function AppShell() {
     setScheduledModalOpen(true);
   }
 
+  function openReports(initialFilter?: Partial<ReportFilter>) {
+    setReportInitialFilter(initialFilter);
+    setReportModalOpen(true);
+  }
+
   return (
     <div className="min-h-dvh max-w-md mx-auto bg-slate-50 relative pb-24 shadow-xl shadow-slate-200/70">
       <Header onOpenSwitcher={() => setSwitcherOpen(true)} />
@@ -133,6 +144,7 @@ function AppShell() {
             onOpenQuickAdd={openNewTx}
             onScanReceiptFile={openScanReceipt}
             onOpenReconciliation={() => setReconciliationOpen(true)}
+            onOpenReports={() => openReports()}
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
@@ -143,6 +155,7 @@ function AppShell() {
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onOpenReconciliation={() => setReconciliationOpen(true)}
+            onOpenReports={(initial) => openReports(initial)}
           />
         )}
         {activeTab === 'goals' && (
@@ -209,6 +222,15 @@ function AppShell() {
       <BankReconciliationModal
         open={reconciliationOpen}
         onClose={() => setReconciliationOpen(false)}
+      />
+
+      <FinancialReportModal
+        open={reportModalOpen}
+        initialFilter={reportInitialFilter}
+        onClose={() => {
+          setReportModalOpen(false);
+          setReportInitialFilter(undefined);
+        }}
       />
 
       <BankAccountFormModal

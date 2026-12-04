@@ -117,7 +117,9 @@ interface AppContextValue {
 
   // Data operations
   refreshWorkspaceData: () => Promise<void>;
-  updateProfile: (updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit'>>) => Promise<void>;
+  updateProfile: (
+    updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
+  ) => Promise<void>;
   createGroup: (name: string, monthlyBudgetLimit: number) => Promise<void>;
   joinGroup: (inviteCode: string) => Promise<void>;
   updateGroupBudget: (groupId: string, monthlyBudgetLimit: number) => Promise<void>;
@@ -583,11 +585,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [loadUserBase, setWorkspaceToPersonal, showToast]);
 
   const updateProfile = useCallback(
-    async (updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit'>>) => {
+    async (
+      updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
+    ) => {
       if (!user) return;
       const updated = await service.updateProfile(user.id, updates);
       setProfile(updated);
-      showToast('Perfil atualizado com sucesso!');
+      setMembers((prev) =>
+        prev.map((m) => (m.user_id === user.id ? { ...m, profile: updated } : m))
+      );
+      setTransactions((prev) =>
+        prev.map((t) => (t.user_id === user.id ? { ...t, author: updated } : t))
+      );
+      if (updates.avatar_url === null && Object.keys(updates).length === 1) {
+        showToast('Foto de perfil removida.');
+      } else if (updates.avatar_url && Object.keys(updates).length === 1) {
+        showToast('Foto de perfil atualizada!');
+      } else {
+        showToast('Perfil atualizado com sucesso!');
+      }
     },
     [user, service, showToast]
   );

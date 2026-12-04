@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Filter, Landmark, Search } from 'lucide-react';
+import { FileBarChart2, Filter, Landmark, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency, formatDateBR } from '../lib/format';
+import type { ReportFilter } from '../lib/reports';
 import type { TransactionWithRelations } from '../types/database';
 import { TransactionFeedItem } from './TransactionFeedItem';
 
@@ -9,12 +10,14 @@ interface LedgerViewProps {
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onViewReceipt: (tx: TransactionWithRelations) => void;
   onOpenReconciliation: () => void;
+  onOpenReports: (initialFilter?: Partial<ReportFilter>) => void;
 }
 
 export function LedgerView({
   onEditTransaction,
   onViewReceipt,
   onOpenReconciliation,
+  onOpenReports,
 }: LedgerViewProps) {
   const { workspace, transactions, categories, members, bankAccounts, canViewGroupBalance } =
     useApp();
@@ -117,14 +120,33 @@ export function LedgerView({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenReconciliation}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-xs transition-colors"
-          >
-            <Landmark className="w-3.5 h-3.5" />
-            <span>Importar Extrato</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenReports({
+                  type: typeFilter,
+                  categoryId: categoryFilter,
+                  descriptionQuery: search,
+                  memberId: memberFilter,
+                  accountId: accountFilter,
+                  reconciled: reconciledFilter,
+                })
+              }
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-xs transition-colors"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" />
+              <span>Relatórios</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenReconciliation}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-xs transition-colors"
+            >
+              <Landmark className="w-3.5 h-3.5" />
+              <span>Importar Extrato</span>
+            </button>
+          </div>
         </div>
 
         {/* Reconciliation Status Filter */}
