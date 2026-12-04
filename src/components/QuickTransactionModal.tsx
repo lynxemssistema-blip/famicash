@@ -62,6 +62,7 @@ export function QuickTransactionModal({
   const [categoryId, setCategoryId] = useState<string>('');
   const [date, setDate] = useState(getTodayISO());
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [scanning, setScanning] = useState(false);
   const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
@@ -125,6 +126,7 @@ export function QuickTransactionModal({
     setLoadingExistingReceipt(false);
     setRemoveExistingReceipt(false);
     setLightboxOpen(false);
+    setSubmitError(null);
   }, [open, editingTransaction, workspace, groups]);
 
   useEffect(() => {
@@ -276,20 +278,27 @@ export function QuickTransactionModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!canModify) return;
+    setSubmitError(null);
 
     const amount = parseCurrencyInput(amountRaw);
     if (amount <= 0) {
-      showToast('Informe um valor maior que R$ 0,00.', 'error');
+      const msg = 'Informe um valor maior que R$ 0,00.';
+      setSubmitError(msg);
+      showToast(msg, 'error');
       return;
     }
     if (!description.trim()) {
-      showToast('Informe uma descrição para o lançamento.', 'error');
+      const msg = 'Informe uma descrição para o lançamento.';
+      setSubmitError(msg);
+      showToast(msg, 'error');
       return;
     }
 
     const targetGroupId = destination === 'group' ? selectedGroupId || null : null;
     if (destination === 'group' && !targetGroupId) {
-      showToast('Selecione um grupo familiar.', 'error');
+      const msg = 'Selecione um grupo familiar.';
+      setSubmitError(msg);
+      showToast(msg, 'error');
       return;
     }
 
@@ -327,7 +336,9 @@ export function QuickTransactionModal({
       }
       onClose();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao salvar lançamento.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar lançamento.';
+      setSubmitError(msg);
+      showToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -335,12 +346,15 @@ export function QuickTransactionModal({
 
   async function handleDelete() {
     if (!editingTransaction || !canModify) return;
+    setSubmitError(null);
     setSubmitting(true);
     try {
       await removeTransaction(editingTransaction.id);
       onClose();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao excluir lançamento.', 'error');
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir lançamento.';
+      setSubmitError(msg);
+      showToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -348,8 +362,9 @@ export function QuickTransactionModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 pb-safe space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between">
+      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+        {/* 1. Sticky Header */}
+        <div className="shrink-0 flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-100">
           <h2 className="text-base font-bold text-slate-900">
             {isEditing ? 'Detalhes do Lançamento' : 'Lançamento Rápido'}
           </h2>
@@ -363,11 +378,13 @@ export function QuickTransactionModal({
           </button>
         </div>
 
-        {!canModify && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3.5 py-2.5">
-            Apenas o autor do lançamento ou o administrador do grupo pode editar ou excluir este registro.
-          </div>
-        )}
+        {/* 2. Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {!canModify && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3.5 py-2.5">
+              Apenas o autor do lançamento ou o administrador do grupo pode editar ou excluir este registro.
+            </div>
+          )}
 
         {/* Hidden Camera & Gallery inputs shared between create & edit modes */}
         <input
@@ -502,7 +519,9 @@ export function QuickTransactionModal({
                   </div>
                   {pendingReceiptDataUrl && (
                     <p className="text-[10px] font-semibold text-emerald-700">
-                      Foto anexada — será salva com este lançamento
+                      {scanResult?.is_receipt
+                        ? 'Dados preenchidos! Confira e toque em "Salvar Lançamento + Foto" abaixo para gravar.'
+                        : 'Foto anexada — toque em "Salvar Lançamento + Foto" abaixo para gravar.'}
                     </p>
                   )}
                   {scanResult?.items_summary && (
@@ -627,7 +646,7 @@ export function QuickTransactionModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form id="quick-tx-form" onSubmit={handleSubmit} className="space-y-4">
           {/* 1. Destination: Individual vs Família */}
           {!isEditing && (
             <div className="space-y-2">
@@ -817,35 +836,50 @@ export function QuickTransactionModal({
               })}
             </div>
           </div>
-
-          {/* Actions */}
-          {canModify && (
-            <div className="flex items-center gap-2 pt-1">
-              {isEditing && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={submitting}
-                  aria-label="Excluir lançamento"
-                  className="p-3.5 rounded-2xl bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
-                >
-                  <Trash2 className="w-5 h-5" />
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={submitting}
-                className="flex-1 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-sm transition-all shadow-md shadow-emerald-600/20"
-              >
-                {submitting
-                  ? 'Salvando...'
-                  : isEditing
-                  ? 'Salvar Alterações'
-                  : 'Confirmar Lançamento'}
-              </button>
-            </div>
-          )}
         </form>
+        </div>
+
+        {/* 3. Always-visible Sticky Footer */}
+        {(canModify || submitError) && (
+          <div className="shrink-0 px-5 py-3.5 pb-safe border-t border-slate-200 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.06)] space-y-2">
+            {submitError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700">
+                {submitError}
+              </div>
+            )}
+            {canModify && (
+              <div className="flex items-center gap-2">
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    disabled={submitting || scanning}
+                    aria-label="Excluir lançamento"
+                    className="p-3.5 rounded-2xl bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors"
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  form="quick-tx-form"
+                  disabled={submitting || scanning}
+                  className="flex-1 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-sm transition-all shadow-md shadow-emerald-600/20"
+                >
+                  {scanning
+                    ? 'Lendo comprovante com IA...'
+                    : submitting
+                    ? 'Salvando no banco...'
+                    : isEditing
+                    ? 'Salvar Alterações'
+                    : pendingReceiptDataUrl
+                    ? 'Salvar Lançamento + Foto'
+                    : 'Salvar Lançamento'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {lightboxOpen && (pendingReceiptDataUrl || existingReceiptUrl) && (

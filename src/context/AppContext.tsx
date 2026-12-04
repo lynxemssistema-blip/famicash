@@ -131,6 +131,15 @@ function readInviteFromUrl(): string | null {
   return window.sessionStorage.getItem(PENDING_INVITE_KEY);
 }
 
+async function uploadReceiptWithRetry(uploadFn: () => Promise<string>): Promise<string> {
+  try {
+    return await uploadFn();
+  } catch {
+    await new Promise((resolve) => window.setTimeout(resolve, 600));
+    return uploadFn();
+  }
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<AppMode>(getInitialMode);
   const [isInitializing, setIsInitializing] = useState(true);
@@ -590,12 +599,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!user) throw new Error('Usuário não autenticado.');
 
       let primaryReceiptPath: string | null = input.receipt_path ?? null;
+      let receiptUploadFailed = false;
       if (receiptDataUrl) {
-        primaryReceiptPath = await service.uploadTransactionReceipt(
-          user.id,
-          input.group_id,
-          receiptDataUrl
-        );
+        try {
+          primaryReceiptPath = await uploadReceiptWithRetry(() =>
+            service.uploadTransactionReceipt(user.id, input.group_id, receiptDataUrl)
+          );
+        } catch {
+          primaryReceiptPath = null;
+          receiptUploadFailed = true;
+        }
       }
 
       const created = await service.createTransaction(user.id, {
@@ -606,11 +619,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (alsoShareGroupId && input.group_id === null) {
         let mirrorReceiptPath: string | null = null;
         if (receiptDataUrl) {
-          mirrorReceiptPath = await service.uploadTransactionReceipt(
-            user.id,
-            alsoShareGroupId,
-            receiptDataUrl
-          );
+          try {
+            mirrorReceiptPath = await uploadReceiptWithRetry(() =>
+              service.uploadTransactionReceipt(user.id, alsoShareGroupId, receiptDataUrl)
+            );
+          } catch {
+            mirrorReceiptPath = null;
+            receiptUploadFailed = true;
+          }
         }
         await service.createTransaction(user.id, {
           ...input,
@@ -644,7 +660,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await refreshWorkspaceData();
       }
 
-      if (movedMonth) {
+      if (receiptUploadFailed) {
+        showToast(
+          movedMonth
+            ? `Lançamento salvo em ${formatMonthYear(txYear, txMonth)}, mas a foto falhou no envio. Edite o item para anexar.`
+            : 'Lançamento salvo no banco, mas a foto falhou no envio. Toque no item para anexar novamente.',
+          'info'
+        );
+      } else if (movedMonth) {
         const monthLabel = formatMonthYear(txYear, txMonth);
         showToast(
           alsoShareGroupId
