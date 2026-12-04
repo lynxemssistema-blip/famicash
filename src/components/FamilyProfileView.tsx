@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Landmark,
   Loader2,
   LogOut,
   Plus,
@@ -26,16 +27,27 @@ import {
   parseCurrencyInput,
 } from '../lib/format';
 import { compressAvatarImage } from '../lib/imageCompress';
+import {
+  PRO_ANNUAL_DISCOUNT_PERCENT,
+  PRO_MONTHLY_PRICE,
+  PRO_YEARLY_PRICE,
+} from '../lib/plans';
+import { syncAsaasReceivedPayments, type AsaasSyncResult } from '../services/asaasService';
 import { getDemoUsers } from '../services/demoService';
+import type { BillingPlanKey } from '../types/database';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
 import { CategoryManagerPanel } from './CategoryManagerPanel';
 
 interface FamilyProfileViewProps {
   onOpenGroupAction: () => void;
+  onOpenSubscription: (plan?: BillingPlanKey) => void;
 }
 
-export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps) {
+export function FamilyProfileView({
+  onOpenGroupAction,
+  onOpenSubscription,
+}: FamilyProfileViewProps) {
   const {
     mode,
     user,
@@ -45,6 +57,7 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
     members,
     isGroupAdmin,
     isSuperAdmin,
+    isPro,
     allProfiles,
     setWorkspaceToGroup,
     updateProfile,
@@ -53,6 +66,8 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
     removeGroupMember,
+    setUserPlanBySuperAdmin,
+    refreshWorkspaceData,
     switchDemoProfile,
     resetDemo,
     signOut,
@@ -75,6 +90,10 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
+  const [syncingAsaas, setSyncingAsaas] = useState(false);
+  const [onlyFamicashGroupSync, setOnlyFamicashGroupSync] = useState(true);
+  const [lastAsaasSync, setLastAsaasSync] = useState<AsaasSyncResult | null>(null);
+  const [togglingUserPlanId, setTogglingUserPlanId] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
@@ -171,6 +190,46 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
       );
     } finally {
       setSavingAvatar(false);
+    }
+  }
+
+  async function handleSyncAsaas() {
+    if (mode === 'demo') {
+      showToast('Sincronização real com Asaas disponível no ambiente logado.', 'info');
+      return;
+    }
+    setSyncingAsaas(true);
+    try {
+      const targetGroupId = workspace.type === 'group' ? workspace.group.id : null;
+      const res = await syncAsaasReceivedPayments({
+        onlyFamicashGroup: onlyFamicashGroupSync,
+        targetGroupId,
+      });
+      setLastAsaasSync(res);
+      await refreshWorkspaceData();
+      showToast(
+        res.importedCount > 0
+          ? `${res.importedCount} recebimento(s) importado(s) do Asaas (${formatCurrency(res.totalImportedAmount)})!`
+          : 'Tudo em dia! Nenhum recebimento novo para importar.'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao sincronizar recebimentos do Asaas.',
+        'error'
+      );
+    } finally {
+      setSyncingAsaas(false);
+    }
+  }
+
+  async function handleToggleUserPlan(targetUserId: string, currentTier: string | undefined) {
+    setTogglingUserPlanId(targetUserId);
+    try {
+      await setUserPlanBySuperAdmin(targetUserId, currentTier === 'pro' ? 'free' : 'pro');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao atualizar plano do usuário.', 'error');
+    } finally {
+      setTogglingUserPlanId(null);
     }
   }
 
@@ -564,6 +623,60 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
         </form>
       </section>
 
+      {/* MY SUBSCRIPTION PLAN CARD */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Crown className="w-4 h-4 text-amber-500" />
+            <h3 className="text-sm font-bold text-slate-900">Minha Assinatura FamiCash</h3>
+          </div>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+              isPro ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {isSuperAdmin ? 'Super Admin' : isPro ? 'Pro Ativo' : 'Grátis Ativo'}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {isPro
+            ? 'Todos os recursos Pro (IA na câmera, conciliação bancária, relatórios PDF e grupos ilimitados) estão liberados.'
+            : `Você está na Versão Grátis ativa. Assine o FamiCash Pro por ${formatCurrency(
+                PRO_MONTHLY_PRICE
+              )}/mês ou ${formatCurrency(PRO_YEARLY_PRICE)}/ano (${PRO_ANNUAL_DISCOUNT_PERCENT}% OFF).`}
+        </p>
+
+        <div className="flex flex-wrap gap-2">
+          {!isPro ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenSubscription('pro_monthly')}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+              >
+                Mensal {formatCurrency(PRO_MONTHLY_PRICE)}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSubscription('pro_yearly')}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+              >
+                Anual {PRO_ANNUAL_DISCOUNT_PERCENT}% OFF ({formatCurrency(PRO_YEARLY_PRICE)})
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenSubscription('pro_yearly')}
+              className="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold transition-colors"
+            >
+              Gerenciar Assinatura e Cobranças Asaas
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* SUPER ADMIN GLOBAL OVERVIEW */}
       {isSuperAdmin && (
         <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 space-y-3">
@@ -579,11 +692,60 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
             </span>
           </div>
           <p className="text-xs text-amber-900/80 leading-relaxed">
-            Você tem visão irrestrita de todos os grupos familiares, lançamentos, metas e histórico
-            global de auditoria do FamiCash.
+            Você tem visão irrestrita de todos os grupos, lançamentos, metas, planos dos usuários e sincronização com o Asaas.
           </p>
+
+          {/* Asaas Integration & Income Sync Box */}
+          <div className="bg-white rounded-2xl border border-amber-200/90 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Landmark className="w-4 h-4 text-emerald-600" />
+                <span className="text-xs font-bold text-slate-900">
+                  Integração Asaas (Grupo: famicash)
+                </span>
+              </div>
+              {lastAsaasSync?.balance !== null && lastAsaasSync?.balance !== undefined && (
+                <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                  Saldo Asaas: {formatCurrency(lastAsaasSync.balance)}
+                </span>
+              )}
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyFamicashGroupSync}
+                onChange={(e) => setOnlyFamicashGroupSync(e.target.checked)}
+                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Importar somente clientes do grupo &quot;famicash&quot;</span>
+            </label>
+
+            <button
+              type="button"
+              disabled={syncingAsaas}
+              onClick={handleSyncAsaas}
+              className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingAsaas ? 'animate-spin' : ''}`} />
+              <span>
+                {syncingAsaas
+                  ? 'Sincronizando recebimentos Asaas...'
+                  : 'Sincronizar Recebimentos Asaas como Receitas'}
+              </span>
+            </button>
+
+            {lastAsaasSync && (
+              <p className="text-[11px] text-slate-600">
+                Verificados: <strong>{lastAsaasSync.checkedCount}</strong> • Novos lançados:{' '}
+                <strong className="text-emerald-700">{lastAsaasSync.importedCount}</strong> (
+                {formatCurrency(lastAsaasSync.totalImportedAmount)})
+              </p>
+            )}
+          </div>
+
           {allProfiles.length > 0 && (
-            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
               {allProfiles.map((p) => (
                 <div
                   key={p.id}
@@ -593,10 +755,27 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
                     <p className="font-bold text-slate-900 truncate">{p.full_name || p.email}</p>
                     <p className="text-[11px] text-slate-500 truncate">{p.email}</p>
                   </div>
-                  {p.is_super_admin && (
+                  {p.is_super_admin ? (
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
                       Super Admin
                     </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={togglingUserPlanId === p.id}
+                      onClick={() => handleToggleUserPlan(p.id, p.plan_tier)}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 transition-colors ${
+                        p.plan_tier === 'pro'
+                          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {togglingUserPlanId === p.id
+                        ? '...'
+                        : p.plan_tier === 'pro'
+                        ? 'Pro'
+                        : 'Grátis'}
+                    </button>
                   )}
                 </div>
               ))}

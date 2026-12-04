@@ -37,6 +37,19 @@ function resolveHiddenCategoryIds(value: unknown, userId: string, groupId: strin
   }
   return readScopedHiddenCategories(userId, groupId);
 }
+
+function mapProfileRecord(raw: Record<string, unknown>, fallbackUserId: string): Profile {
+  return {
+    ...(raw as unknown as Profile),
+    monthly_budget_limit: Number(raw.monthly_budget_limit ?? 0),
+    hidden_category_ids: resolveHiddenCategoryIds(raw.hidden_category_ids, fallbackUserId, null),
+    plan_tier: ((raw.plan_tier as PlanTier) ?? 'free'),
+    plan_status: ((raw.plan_status as PlanStatus) ?? 'active'),
+    plan_expires_at: raw.plan_expires_at ? String(raw.plan_expires_at) : null,
+    asaas_customer_id: raw.asaas_customer_id ? String(raw.asaas_customer_id) : null,
+    asaas_subscription_id: raw.asaas_subscription_id ? String(raw.asaas_subscription_id) : null,
+  };
+}
 import type {
   AuditLog,
   BankAccount,
@@ -53,6 +66,8 @@ import type {
   GoalInput,
   GoalWithContributions,
   MonthPeriod,
+  PlanStatus,
+  PlanTier,
   Profile,
   ScheduledItem,
   ScheduledItemInput,
@@ -282,11 +297,7 @@ export const supabaseService: DataService = {
       summary: 'Alterou a senha de acesso da conta',
     }).catch(() => undefined);
 
-    return {
-      ...data,
-      monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
-      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
-    };
+    return mapProfileRecord(data as Record<string, unknown>, userId);
   },
 
   async signOut(): Promise<void> {
@@ -315,11 +326,7 @@ export const supabaseService: DataService = {
       .eq('id', userId)
       .single();
     if (error) throw translateError(error, 'Erro ao carregar perfil.');
-    return {
-      ...data,
-      monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
-      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
-    };
+    return mapProfileRecord(data as Record<string, unknown>, userId);
   },
 
   async updateProfile(userId, updates): Promise<Profile> {
@@ -331,11 +338,23 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar perfil.');
-    return {
-      ...data,
-      monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
-      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
-    };
+    return mapProfileRecord(data as Record<string, unknown>, userId);
+  },
+
+  async setUserPlanTier(targetUserId: string, planTier: PlanTier): Promise<Profile> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('profiles')
+      .update({
+        plan_tier: planTier,
+        plan_status: 'active',
+        plan_expires_at: null,
+      })
+      .eq('id', targetUserId)
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao alterar plano do usuário.');
+    return mapProfileRecord(data as Record<string, unknown>, targetUserId);
   },
 
   async getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]> {
@@ -381,15 +400,7 @@ export const supabaseService: DataService = {
       .select('*')
       .order('created_at', { ascending: false });
     if (error) throw translateError(error, 'Erro ao carregar usuários.');
-    return (data ?? []).map((p) => ({
-      ...(p as Profile),
-      monthly_budget_limit: Number(p.monthly_budget_limit ?? 0),
-      hidden_category_ids: resolveHiddenCategoryIds(
-        (p as Record<string, unknown>).hidden_category_ids,
-        String(p.id),
-        null
-      ),
-    }));
+    return (data ?? []).map((p) => mapProfileRecord(p as Record<string, unknown>, String(p.id)));
   },
 
   async recordAuditLog(input): Promise<void> {

@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Camera,
   CheckCircle2,
+  Crown,
   FileSpreadsheet,
   Flame,
   Gauge,
@@ -23,7 +24,16 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { formatCurrency } from '../lib/format';
+import {
+  PRO_ANNUAL_DISCOUNT_PERCENT,
+  PRO_MONTHLY_PRICE,
+  PRO_YEARLY_MONTHLY_EQUIV,
+  PRO_YEARLY_PRICE,
+  PRO_YEARLY_SAVINGS,
+} from '../lib/plans';
 import { isSupabaseConfigured } from '../lib/supabase';
+import type { BillingPlanKey } from '../types/database';
 
 type AuthTab = 'login' | 'signup' | 'recover';
 
@@ -210,6 +220,12 @@ export function AuthScreen() {
     }
   }
 
+  function selectPlanAndJump(plan: BillingPlanKey) {
+    window.sessionStorage.setItem('famicash_pending_plan', plan);
+    jumpToAuth('signup');
+    showToast('Crie sua conta (ou faça login) para ativar o plano escolhido!', 'info');
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
@@ -277,6 +293,12 @@ export function AuthScreen() {
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href="#planos"
+              className="hidden sm:inline-flex px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-100 hover:bg-white/10 transition-colors"
+            >
+              Planos
+            </a>
             <button
               type="button"
               onClick={() => jumpToAuth('login')}
@@ -332,13 +354,20 @@ export function AuthScreen() {
               </div>
             </div>
 
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-4">
               <a
                 href="#casos-de-uso"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors"
               >
                 <span>Veja onde o FamiCash brilha na prática</span>
                 <ArrowDown className="w-3.5 h-3.5" />
+              </a>
+              <a
+                href="#planos"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 hover:bg-amber-400/30 text-xs font-bold transition-colors"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Ver planos (Grátis ou Pro R$ 17,90/mês • 40% OFF anual)</span>
               </a>
             </div>
           </div>
@@ -635,7 +664,150 @@ export function AuthScreen() {
         </div>
       </section>
 
-      {/* Section 3: How it works + Final CTA */}
+      {/* Section 3: Subscription Plans Showcase */}
+      <section id="planos" className="max-w-5xl mx-auto px-4 pt-12 pb-4 space-y-6 scroll-mt-16">
+        <div className="text-center max-w-2xl mx-auto space-y-2">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold uppercase tracking-wider">
+            <Crown className="w-3.5 h-3.5 text-amber-600" />
+            <span>Planos transparentes</span>
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            Comece grátis na hora ou assine o FamiCash Pro
+          </h2>
+          <p className="text-sm text-slate-600">
+            Todo novo cadastro já entra ativado na <strong>Versão Grátis</strong>. Quer liberar IA na
+            câmera, extratos bancários, relatórios PDF e grupos ilimitados? Escolha Mensal ou Anual com{' '}
+            <strong>{PRO_ANNUAL_DISCOUNT_PERCENT}% de desconto</strong>.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+          {/* Free Tier */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 flex flex-col justify-between space-y-5 shadow-xs">
+            <div className="space-y-3">
+              <span className="inline-block px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
+                Ativado no cadastro
+              </span>
+              <h3 className="text-lg font-extrabold text-slate-900">Versão Grátis</h3>
+              <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+                R$ 0 <span className="text-xs font-medium text-slate-500">/sempre</span>
+              </p>
+              <ul className="space-y-2 text-xs text-slate-600 pt-2">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Carteira pessoal 100% privada</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>1 grupo compartilhado (família ou evento)</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Lançamentos, categorias próprias e metas</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Semáforo de Realidade Financeira</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => jumpToAuth('signup')}
+              className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-xs transition-colors"
+            >
+              Começar Grátis Agora
+            </button>
+          </div>
+
+          {/* Pro Monthly */}
+          <div className="bg-white rounded-3xl border-2 border-slate-200 p-6 flex flex-col justify-between space-y-5 shadow-sm">
+            <div className="space-y-3">
+              <span className="inline-block px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold">
+                Flexibilidade mensal
+              </span>
+              <h3 className="text-lg font-extrabold text-slate-900">FamiCash Pro Mensal</h3>
+              <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+                {formatCurrency(PRO_MONTHLY_PRICE)}
+                <span className="text-xs font-medium text-slate-500"> /mês</span>
+              </p>
+              <ul className="space-y-2 text-xs text-slate-600 pt-2">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Tudo da Versão Grátis + Grupos ilimitados</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Leitura de notinhas por câmera com IA + foto salva</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Conciliação de extratos &amp; cartões (Nubank, C6, Itaú, BB)</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Relatórios por categoria/descrição em PDF e Excel</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => selectPlanAndJump('pro_monthly')}
+              className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors"
+            >
+              Assinar Mensal ({formatCurrency(PRO_MONTHLY_PRICE)}/mês)
+            </button>
+          </div>
+
+          {/* Pro Yearly - Highlighted */}
+          <div className="bg-gradient-to-b from-emerald-950 to-slate-900 text-white rounded-3xl border-2 border-emerald-500 p-6 flex flex-col justify-between space-y-5 shadow-xl relative">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500 text-slate-950 text-[11px] font-extrabold uppercase">
+                <Sparkles className="w-3 h-3" />
+                <span>{PRO_ANNUAL_DISCOUNT_PERCENT}% OFF • Mais vantajoso</span>
+              </span>
+              <h3 className="text-lg font-extrabold text-white">FamiCash Pro Anual</h3>
+              <div>
+                <p className="text-3xl font-extrabold text-emerald-300 tabular-nums">
+                  {formatCurrency(PRO_YEARLY_PRICE)}
+                  <span className="text-xs font-medium text-emerald-100/80"> /ano</span>
+                </p>
+                <p className="text-xs text-emerald-200 mt-0.5">
+                  Equivale a <strong>{formatCurrency(PRO_YEARLY_MONTHLY_EQUIV)}/mês</strong> (economize{' '}
+                  {formatCurrency(PRO_YEARLY_SAVINGS)})
+                </p>
+              </div>
+              <ul className="space-y-2 text-xs text-emerald-100/90 pt-2">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Todos os recursos Pro liberados por 12 meses</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Pagamento no Pix na hora ou Cartão de Crédito</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Rateios automáticos de festas, churrascos e viagens</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Financiamentos, parcelas e histórico completo</span>
+                </li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => selectPlanAndJump('pro_yearly')}
+              className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-colors shadow-md"
+            >
+              Assinar Anual com {PRO_ANNUAL_DISCOUNT_PERCENT}% OFF
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 4: How it works + Final CTA */}
       <section className="max-w-5xl mx-auto px-4 py-12 space-y-8">
         <div className="text-center max-w-xl mx-auto space-y-2">
           <h2 className="text-2xl font-extrabold text-slate-900">Comece em 3 passos simples</h2>

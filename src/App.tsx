@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Wallet } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { BankAccountFormModal } from './components/BankAccountFormModal';
@@ -17,19 +17,21 @@ import { PlanningHubView } from './components/PlanningHubView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
+import { SubscriptionModal } from './components/SubscriptionModal';
 import { Toast } from './components/Toast';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
 import type { ReportFilter } from './lib/reports';
 import type {
   BankAccount,
+  BillingPlanKey,
   GoalWithContributions,
   ScheduledItem,
   TransactionWithRelations,
 } from './types/database';
 
 function AppShell() {
-  const { user, isInitializing, mustChangePassword, activeTab } = useApp();
+  const { user, isInitializing, mustChangePassword, activeTab, isPro } = useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
@@ -48,10 +50,25 @@ function AppShell() {
   const [reportInitialFilter, setReportInitialFilter] = useState<Partial<ReportFilter> | undefined>(
     undefined
   );
+  const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
+  const [subscriptionInitialPlan, setSubscriptionInitialPlan] = useState<BillingPlanKey>('pro_yearly');
+  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
   const [scheduledModalOpen, setScheduledModalOpen] = useState(false);
   const [editingScheduled, setEditingScheduled] = useState<ScheduledItem | null>(null);
+
+  // Open pending plan modal right after user logs in or signs up from landing page plan CTA
+  useEffect(() => {
+    if (!user || mustChangePassword) return;
+    const pendingPlan = window.sessionStorage.getItem('famicash_pending_plan');
+    if (pendingPlan === 'pro_monthly' || pendingPlan === 'pro_yearly') {
+      window.sessionStorage.removeItem('famicash_pending_plan');
+      setSubscriptionInitialPlan(pendingPlan);
+      setUpgradeReason(null);
+      setSubscriptionModalOpen(true);
+    }
+  }, [user, mustChangePassword]);
 
   if (isInitializing) {
     return (
@@ -82,6 +99,20 @@ function AppShell() {
     );
   }
 
+  function openSubscription(plan: BillingPlanKey = 'pro_yearly', reason: string | null = null) {
+    setSubscriptionInitialPlan(plan);
+    setUpgradeReason(reason);
+    setSubscriptionModalOpen(true);
+  }
+
+  function requireProThen(reason: string, action: () => void) {
+    if (isPro) {
+      action();
+      return;
+    }
+    openSubscription('pro_yearly', reason);
+  }
+
   function openNewTx() {
     setEditingTx(null);
     setPendingReceiptFile(null);
@@ -89,9 +120,14 @@ function AppShell() {
   }
 
   function openScanReceipt(file: File) {
-    setEditingTx(null);
-    setPendingReceiptFile(file);
-    setQuickAddOpen(true);
+    requireProThen(
+      'A leitura automática de notinhas e cupons com Inteligência Artificial faz parte do FamiCash Pro.',
+      () => {
+        setEditingTx(null);
+        setPendingReceiptFile(file);
+        setQuickAddOpen(true);
+      }
+    );
   }
 
   function openEditTx(tx: TransactionWithRelations) {
@@ -130,8 +166,20 @@ function AppShell() {
   }
 
   function openReports(initialFilter?: Partial<ReportFilter>) {
-    setReportInitialFilter(initialFilter);
-    setReportModalOpen(true);
+    requireProThen(
+      'Os Relatórios Financeiros por categoria e descrição com exportação em PDF e Excel fazem parte do FamiCash Pro.',
+      () => {
+        setReportInitialFilter(initialFilter);
+        setReportModalOpen(true);
+      }
+    );
+  }
+
+  function openReconciliationModal() {
+    requireProThen(
+      'A Conciliação automática de extratos bancários e faturas (Nubank, C6, Itaú e BB) faz parte do FamiCash Pro.',
+      () => setReconciliationOpen(true)
+    );
   }
 
   return (
@@ -143,8 +191,9 @@ function AppShell() {
           <DashboardView
             onOpenQuickAdd={openNewTx}
             onScanReceiptFile={openScanReceipt}
-            onOpenReconciliation={() => setReconciliationOpen(true)}
+            onOpenReconciliation={openReconciliationModal}
             onOpenReports={() => openReports()}
+            onOpenSubscription={(plan) => openSubscription(plan)}
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
@@ -154,7 +203,7 @@ function AppShell() {
           <LedgerView
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
-            onOpenReconciliation={() => setReconciliationOpen(true)}
+            onOpenReconciliation={openReconciliationModal}
             onOpenReports={(initial) => openReports(initial)}
           />
         )}
@@ -167,11 +216,14 @@ function AppShell() {
             onEditAccount={openEditAccount}
             onNewScheduledItem={openNewScheduledItem}
             onEditScheduledItem={openEditScheduledItem}
-            onOpenReconciliation={() => setReconciliationOpen(true)}
+            onOpenReconciliation={openReconciliationModal}
           />
         )}
         {activeTab === 'family' && (
-          <FamilyProfileView onOpenGroupAction={() => setGroupActionOpen(true)} />
+          <FamilyProfileView
+            onOpenGroupAction={() => setGroupActionOpen(true)}
+            onOpenSubscription={(plan) => openSubscription(plan)}
+          />
         )}
       </main>
 
@@ -186,6 +238,7 @@ function AppShell() {
       <GroupActionModal
         open={groupActionOpen}
         onClose={() => setGroupActionOpen(false)}
+        onUpgradeRequired={(reason) => openSubscription('pro_yearly', reason)}
       />
 
       <QuickTransactionModal
@@ -230,6 +283,16 @@ function AppShell() {
         onClose={() => {
           setReportModalOpen(false);
           setReportInitialFilter(undefined);
+        }}
+      />
+
+      <SubscriptionModal
+        open={subscriptionModalOpen}
+        initialPlan={subscriptionInitialPlan}
+        reason={upgradeReason}
+        onClose={() => {
+          setSubscriptionModalOpen(false);
+          setUpgradeReason(null);
         }}
       />
 

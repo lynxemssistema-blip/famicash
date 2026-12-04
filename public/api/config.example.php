@@ -11,4 +11,9 @@ return [
     'APP_URL' => 'https://famicash.lynxems.com.br',
     'GEMINI_API_KEY' => 'sua_chave_google_ai_studio',
     'GEMINI_MODEL' => 'gemini-2.5-flash',
+    'ASAAS_BASE_URL' => 'https://api.asaas.com/v3',
+    'ASAAS_API_KEY' => 'sua_chave_api_asaas',
+    'ASAAS_WEBHOOK_TOKEN' => 'seu_token_webhook_asaas',
+    'ASAAS_CUSTOMER_GROUP' => 'famicash',
+    'ASAAS_SYNC_EMAIL' => 'seu-email-admin@dominio.com.br',
 ];

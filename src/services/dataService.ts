@@ -12,6 +12,7 @@ import type {
   GoalInput,
   GoalWithContributions,
   MonthPeriod,
+  PlanTier,
   Profile,
   ScheduledItem,
   ScheduledItemInput,
@@ -40,6 +41,7 @@ export interface DataService {
   // Profile
   getProfile(userId: string): Promise<Profile>;
   updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
+  setUserPlanTier?(targetUserId: string, planTier: PlanTier): Promise<Profile>;
 
   // Super Admin
   getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]>;

@@ -16,6 +16,7 @@ import type {
   GoalInput,
   GoalWithContributions,
   MonthPeriod,
+  PlanTier,
   Profile,
   ScheduledItem,
   ScheduledItemInput,
@@ -747,6 +748,20 @@ export const demoService: DataService = {
       entityId: userId,
       summary: `Atualizou dados do perfil (${store.profiles[idx].full_name})`,
     });
+    saveStore(store);
+    return { ...store.profiles[idx] };
+  },
+
+  async setUserPlanTier(targetUserId: string, planTier: PlanTier): Promise<Profile> {
+    const store = loadStore();
+    const idx = store.profiles.findIndex((p) => p.id === targetUserId);
+    if (idx === -1) throw new Error('Perfil não encontrado.');
+    store.profiles[idx] = {
+      ...store.profiles[idx],
+      plan_tier: planTier,
+      plan_status: 'active',
+      plan_expires_at: null,
+    };
     saveStore(store);
     return { ...store.profiles[idx] };
   },

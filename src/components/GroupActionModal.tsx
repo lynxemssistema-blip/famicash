@@ -2,19 +2,22 @@ import { useState, type FormEvent } from 'react';
 import { KeyRound, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { parseCurrencyInput } from '../lib/format';
+import { FREE_MAX_GROUPS } from '../lib/plans';
 
 interface GroupActionModalProps {
   open: boolean;
   onClose: () => void;
   initialMode?: 'create' | 'join';
+  onUpgradeRequired?: (reason: string) => void;
 }
 
 export function GroupActionModal({
   open,
   onClose,
   initialMode = 'create',
+  onUpgradeRequired,
 }: GroupActionModalProps) {
-  const { createGroup, joinGroup, showToast } = useApp();
+  const { groups, isPro, createGroup, joinGroup, showToast } = useApp();
   const [tab, setTab] = useState<'create' | 'join'>(initialMode);
   const [groupName, setGroupName] = useState('');
   const [budgetRaw, setBudgetRaw] = useState('');
@@ -28,6 +31,13 @@ export function GroupActionModal({
     setSubmitting(true);
     try {
       if (tab === 'create') {
+        if (!isPro && groups.length >= FREE_MAX_GROUPS && onUpgradeRequired) {
+          onClose();
+          onUpgradeRequired(
+            'A Versão Grátis já inclui 1 grupo completo. Assine o FamiCash Pro para criar grupos ilimitados (família, churrascos, festas e viagens).'
+          );
+          return;
+        }
         if (!groupName.trim()) {
           showToast('Informe o nome do grupo familiar.', 'error');
           return;

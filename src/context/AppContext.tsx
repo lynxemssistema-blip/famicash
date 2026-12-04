@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { addMonthsToISO, formatMonthYear, getCurrentMonthPeriod, getTodayISO, shiftMonthPeriod } from '../lib/format';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { isProPlanActive } from '../lib/plans';
+import { syncCustomerToAsaas } from '../services/asaasService';
 import type { AuthUser, DataService } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
 import { supabaseService } from '../services/supabaseService';
@@ -16,6 +18,7 @@ import type {
   GoalInput,
   GoalWithContributions,
   MonthPeriod,
+  PlanTier,
   Profile,
   ScheduledItem,
   ScheduledItemInput,
@@ -90,6 +93,7 @@ interface AppContextValue {
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
   isSuperAdmin: boolean;
+  isPro: boolean;
   mustChangePassword: boolean;
   canViewGroupBalance: boolean;
   allProfiles: Profile[];
@@ -117,6 +121,8 @@ interface AppContextValue {
 
   // Data operations
   refreshWorkspaceData: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  setUserPlanBySuperAdmin: (targetUserId: string, planTier: PlanTier) => Promise<void>;
   updateProfile: (
     updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
   ) => Promise<void>;
@@ -264,6 +270,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [rawCategories, hiddenCategoryIds]);
 
   const isSuperAdmin = Boolean(profile?.is_super_admin);
+  const isPro = isProPlanActive(profile, mode);
   const mustChangePassword = Boolean(profile?.must_change_password);
   const isGroupAdmin =
     isSuperAdmin || (workspace.type === 'group' && workspace.membership.role === 'admin');
@@ -537,9 +544,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })
         .catch(() => undefined);
       setUser(res.user);
+      if (isSupabaseConfigured) {
+        syncCustomerToAsaas({ fullName }).catch(() => undefined);
+      }
+      showToast('Conta criada! Versão Grátis ativada.');
     }
     return { needsEmailConfirmation: res.needsEmailConfirmation };
-  }, []);
+  }, [showToast]);
 
   const requestTemporaryPassword = useCallback(async (email: string) => {
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
@@ -583,6 +594,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await loadUserBase(next);
     showToast('Dados de demonstração restaurados.', 'info');
   }, [loadUserBase, setWorkspaceToPersonal, showToast]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!user) return;
+    const loadedProfile = await service.getProfile(user.id);
+    setProfile(loadedProfile);
+    setMembers((prev) =>
+      prev.map((m) => (m.user_id === user.id ? { ...m, profile: loadedProfile } : m))
+    );
+  }, [user, service]);
+
+  const setUserPlanBySuperAdmin = useCallback(
+    async (targetUserId: string, planTier: PlanTier) => {
+      if (!isSuperAdmin || !service.setUserPlanTier) {
+        throw new Error('Apenas o Super Admin pode alterar planos manualmente.');
+      }
+      const updated = await service.setUserPlanTier(targetUserId, planTier);
+      setAllProfiles((prev) => prev.map((p) => (p.id === targetUserId ? updated : p)));
+      if (user?.id === targetUserId) {
+        setProfile(updated);
+      }
+      showToast(
+        `Plano de ${updated.full_name || updated.email} alterado para ${
+          planTier === 'pro' ? 'Pro' : 'Grátis'
+        }.`
+      );
+    },
+    [isSuperAdmin, service, user?.id, showToast]
+  );
 
   const updateProfile = useCallback(
     async (
@@ -1279,6 +1318,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toast,
     isGroupAdmin,
     isSuperAdmin,
+    isPro,
     mustChangePassword,
     canViewGroupBalance,
     allProfiles,
@@ -1301,6 +1341,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resetDemo,
     refreshAuditLogs,
     refreshWorkspaceData,
+    refreshProfile,
+    setUserPlanBySuperAdmin,
     updateProfile,
     createGroup,
     joinGroup,

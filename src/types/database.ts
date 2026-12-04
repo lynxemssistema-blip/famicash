@@ -5,6 +5,9 @@ export type BankAccountType = 'checking' | 'savings' | 'credit_card';
 export type StatementFileFormat = 'ofx' | 'csv' | 'pdf';
 export type ScheduledItemKind = 'financing' | 'debt_installment' | 'recurring' | 'scheduled';
 export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
+export type PlanTier = 'free' | 'pro';
+export type PlanStatus = 'active' | 'pending' | 'past_due' | 'canceled';
+export type BillingPlanKey = 'pro_monthly' | 'pro_yearly';
 
 export interface Profile {
   id: string;
@@ -15,6 +18,11 @@ export interface Profile {
   is_super_admin?: boolean;
   must_change_password?: boolean;
   hidden_category_ids?: string[];
+  plan_tier?: PlanTier;
+  plan_status?: PlanStatus;
+  plan_expires_at?: string | null;
+  asaas_customer_id?: string | null;
+  asaas_subscription_id?: string | null;
   created_at: string;
 }
 

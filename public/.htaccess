@@ -8,6 +8,9 @@
   RewriteCond %{HTTP_HOST} !^localhost [NC]
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
+  # Rota limpa de Webhook Asaas (aceita /webhook/assas e /webhook/asaas)
+  RewriteRule ^webhook/(assas|asaas)/?$ /api/asaas-webhook.php [L,QSA,NC]
+
   # SPA Fallback: envia rotas desconhecidas para index.html mantendo query string (?invite=...)
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
@@ -15,8 +18,8 @@
   RewriteRule . /index.html [L]
 </IfModule>
 
-# Bloquear acesso direto ao arquivo de credenciais PHP
-<FilesMatch "^config(\.example)?\.php$">
+# Bloquear acesso direto ao arquivo de credenciais e bibliotecas internas PHP
+<FilesMatch "^(config(\.example)?|asaas-common)\.php$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

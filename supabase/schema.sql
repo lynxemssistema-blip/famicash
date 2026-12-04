@@ -19,6 +19,11 @@ create table if not exists public.profiles (
   is_super_admin boolean not null default false,
   must_change_password boolean not null default false,
   hidden_category_ids text[] not null default '{}',
+  plan_tier text not null default 'free' check (plan_tier in ('free', 'pro')),
+  plan_status text not null default 'active' check (plan_status in ('active', 'pending', 'past_due', 'canceled')),
+  plan_expires_at timestamptz,
+  asaas_customer_id text,
+  asaas_subscription_id text,
   created_at timestamptz not null default now()
 );
 
@@ -30,6 +35,21 @@ alter table public.profiles
 
 alter table public.profiles
   add column if not exists hidden_category_ids text[] not null default '{}';
+
+alter table public.profiles
+  add column if not exists plan_tier text not null default 'free';
+
+alter table public.profiles
+  add column if not exists plan_status text not null default 'active';
+
+alter table public.profiles
+  add column if not exists plan_expires_at timestamptz;
+
+alter table public.profiles
+  add column if not exists asaas_customer_id text;
+
+alter table public.profiles
+  add column if not exists asaas_subscription_id text;
 
 -- 1.2. Função auxiliar para gerar código de convite único (ex: FAM-8492)
 create or replace function public.generate_invite_code()
@@ -265,6 +285,33 @@ create index if not exists idx_profiles_email_lower on public.profiles(lower(ema
 create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
 create index if not exists idx_audit_logs_user_date on public.audit_logs(user_id, created_at desc);
 create index if not exists idx_audit_logs_group_date on public.audit_logs(group_id, created_at desc);
+create index if not exists idx_profiles_asaas_customer on public.profiles(asaas_customer_id) where asaas_customer_id is not null;
+
+-- 1.10. Pagamentos e Assinaturas Asaas (escrita exclusiva server-side / service_role)
+create table if not exists public.asaas_payments (
+  id uuid primary key default gen_random_uuid(),
+  asaas_payment_id text unique not null,
+  asaas_subscription_id text,
+  asaas_customer_id text,
+  user_id uuid references public.profiles(id) on delete set null,
+  event_type text not null,
+  billing_type text not null default 'PIX',
+  status text not null,
+  amount numeric(12,2) not null default 0,
+  net_value numeric(12,2),
+  due_date date,
+  payment_date date,
+  invoice_url text,
+  external_reference text,
+  synced_transaction_id uuid references public.transactions(id) on delete set null,
+  raw_payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_asaas_payments_user on public.asaas_payments(user_id, created_at desc);
+create unique index if not exists idx_transactions_unique_personal_ext on public.transactions(user_id, external_id) where external_id is not null and group_id is null;
+create unique index if not exists idx_transactions_unique_group_ext on public.transactions(group_id, external_id) where external_id is not null and group_id is not null;
 
 -- ----------------------------------------------------------------------------
 -- 2. FUNÇÕES AUXILIARES SECURITY DEFINER (Evitam recursão infinita em RLS)
@@ -400,12 +447,14 @@ begin
     split_part(coalesce(new.email, 'Usuário'), '@', 1)
   );
 
-  insert into public.profiles (id, full_name, email, avatar_url)
+  insert into public.profiles (id, full_name, email, avatar_url, plan_tier, plan_status)
   values (
     new.id,
     derived_name,
     coalesce(new.email, ''),
-    new.raw_user_meta_data ->> 'avatar_url'
+    new.raw_user_meta_data ->> 'avatar_url',
+    'free',
+    'active'
   )
   on conflict (id) do update
     set email = excluded.email,
@@ -494,17 +543,24 @@ create trigger on_goal_contribution_deleted
   after delete on public.goal_contributions
   for each row execute function public.handle_goal_contribution_delete();
 
--- 3.5. Proteção contra auto-promoção para Super Admin
+-- 3.5. Proteção contra auto-promoção para Super Admin e adulteração de assinatura
 create or replace function public.prevent_super_admin_escalation()
 returns trigger
 language plpgsql
 set search_path = public
 as $$
 begin
-  if new.is_super_admin is distinct from old.is_super_admin then
-    if current_user not in ('postgres', 'supabase_admin', 'service_role')
-       and not public.is_super_admin() then
+  if current_user not in ('postgres', 'supabase_admin', 'service_role')
+     and not public.is_super_admin() then
+    if new.is_super_admin is distinct from old.is_super_admin then
       raise exception 'Apenas um Super Admin pode alterar permissões de Super Admin.';
+    end if;
+    if new.plan_tier is distinct from old.plan_tier
+       or new.plan_status is distinct from old.plan_status
+       or new.plan_expires_at is distinct from old.plan_expires_at
+       or new.asaas_customer_id is distinct from old.asaas_customer_id
+       or new.asaas_subscription_id is distinct from old.asaas_subscription_id then
+      raise exception 'O status da assinatura é gerenciado apenas pelo gateway de pagamentos.';
     end if;
   end if;
   return new;
@@ -1121,6 +1177,7 @@ alter table public.audit_logs enable row level security;
 alter table public.bank_statements enable row level security;
 alter table public.bank_accounts enable row level security;
 alter table public.scheduled_items enable row level security;
+alter table public.asaas_payments enable row level security;
 
 -- 5.1. Policies: profiles
 drop policy if exists "profiles_select" on public.profiles;
@@ -1614,6 +1671,15 @@ create policy "scheduled_items_delete" on public.scheduled_items
       and public.is_group_member(group_id)
       and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
     )
+  );
+
+-- 5.8e. Policies: asaas_payments (leitura própria ou Super Admin; escrita via service_role)
+drop policy if exists "asaas_payments_select" on public.asaas_payments;
+create policy "asaas_payments_select" on public.asaas_payments
+  for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or public.is_super_admin()
   );
 
 -- 5.9. Privilégios mínimos de execução nas funções
