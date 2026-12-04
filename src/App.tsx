@@ -1,22 +1,30 @@
 import { useState } from 'react';
 import { Wallet } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
+import { BankAccountFormModal } from './components/BankAccountFormModal';
+import { BankReconciliationModal } from './components/BankReconciliationModal';
 import { BottomNav } from './components/BottomNav';
 import { ContributeModal } from './components/ContributeModal';
 import { DashboardView } from './components/DashboardView';
 import { FamilyProfileView } from './components/FamilyProfileView';
 import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { GoalFormModal } from './components/GoalFormModal';
-import { GoalsView } from './components/GoalsView';
 import { GroupActionModal } from './components/GroupActionModal';
 import { Header } from './components/Header';
 import { LedgerView } from './components/LedgerView';
+import { PlanningHubView } from './components/PlanningHubView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
+import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
 import { Toast } from './components/Toast';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
-import type { GoalWithContributions, TransactionWithRelations } from './types/database';
+import type {
+  BankAccount,
+  GoalWithContributions,
+  ScheduledItem,
+  TransactionWithRelations,
+} from './types/database';
 
 function AppShell() {
   const { user, isInitializing, mustChangePassword, activeTab } = useApp();
@@ -32,6 +40,12 @@ function AppShell() {
   const [goalFormOpen, setGoalFormOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<GoalWithContributions | null>(null);
   const [contributeGoal, setContributeGoal] = useState<GoalWithContributions | null>(null);
+
+  const [reconciliationOpen, setReconciliationOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
+  const [scheduledModalOpen, setScheduledModalOpen] = useState(false);
+  const [editingScheduled, setEditingScheduled] = useState<ScheduledItem | null>(null);
 
   if (isInitializing) {
     return (
@@ -89,6 +103,26 @@ function AppShell() {
     setGoalFormOpen(true);
   }
 
+  function openNewAccount() {
+    setEditingAccount(null);
+    setAccountModalOpen(true);
+  }
+
+  function openEditAccount(acc: BankAccount) {
+    setEditingAccount(acc);
+    setAccountModalOpen(true);
+  }
+
+  function openNewScheduledItem() {
+    setEditingScheduled(null);
+    setScheduledModalOpen(true);
+  }
+
+  function openEditScheduledItem(item: ScheduledItem) {
+    setEditingScheduled(item);
+    setScheduledModalOpen(true);
+  }
+
   return (
     <div className="min-h-dvh max-w-md mx-auto bg-slate-50 relative pb-24 shadow-xl shadow-slate-200/70">
       <Header onOpenSwitcher={() => setSwitcherOpen(true)} />
@@ -98,19 +132,29 @@ function AppShell() {
           <DashboardView
             onOpenQuickAdd={openNewTx}
             onScanReceiptFile={openScanReceipt}
+            onOpenReconciliation={() => setReconciliationOpen(true)}
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
           />
         )}
         {activeTab === 'ledger' && (
-          <LedgerView onEditTransaction={openEditTx} onViewReceipt={setViewingReceiptTx} />
+          <LedgerView
+            onEditTransaction={openEditTx}
+            onViewReceipt={setViewingReceiptTx}
+            onOpenReconciliation={() => setReconciliationOpen(true)}
+          />
         )}
         {activeTab === 'goals' && (
-          <GoalsView
+          <PlanningHubView
             onNewGoal={openNewGoal}
             onEditGoal={openEditGoal}
-            onContribute={setContributeGoal}
+            onContributeGoal={setContributeGoal}
+            onNewAccount={openNewAccount}
+            onEditAccount={openEditAccount}
+            onNewScheduledItem={openNewScheduledItem}
+            onEditScheduledItem={openEditScheduledItem}
+            onOpenReconciliation={() => setReconciliationOpen(true)}
           />
         )}
         {activeTab === 'family' && (
@@ -160,6 +204,29 @@ function AppShell() {
       <ReceiptViewerModal
         transaction={viewingReceiptTx}
         onClose={() => setViewingReceiptTx(null)}
+      />
+
+      <BankReconciliationModal
+        open={reconciliationOpen}
+        onClose={() => setReconciliationOpen(false)}
+      />
+
+      <BankAccountFormModal
+        open={accountModalOpen}
+        editingAccount={editingAccount}
+        onClose={() => {
+          setAccountModalOpen(false);
+          setEditingAccount(null);
+        }}
+      />
+
+      <ScheduledItemFormModal
+        open={scheduledModalOpen}
+        editingItem={editingScheduled}
+        onClose={() => {
+          setScheduledModalOpen(false);
+          setEditingScheduled(null);
+        }}
       />
 
       <Toast />

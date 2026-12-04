@@ -1,6 +1,10 @@
 export type MemberRole = 'admin' | 'member';
 export type TransactionType = 'income' | 'expense';
 export type GoalStatus = 'active' | 'completed';
+export type BankAccountType = 'checking' | 'savings' | 'credit_card';
+export type StatementFileFormat = 'ofx' | 'csv' | 'pdf';
+export type ScheduledItemKind = 'financing' | 'debt_installment' | 'recurring' | 'scheduled';
+export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
 
 export interface Profile {
   id: string;
@@ -63,6 +67,111 @@ export interface Category {
   icon: string;
 }
 
+export interface BankAccount {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  bank_name: string;
+  account_type: BankAccountType;
+  account_number: string;
+  branch: string;
+  nickname: string;
+  current_balance: number;
+  credit_limit: number;
+  closing_day: number | null;
+  due_day: number | null;
+  created_at: string;
+}
+
+export interface BankAccountInput {
+  group_id: string | null;
+  bank_name: string;
+  account_type: BankAccountType;
+  account_number: string;
+  branch?: string;
+  nickname?: string;
+  current_balance?: number;
+  credit_limit?: number;
+  closing_day?: number | null;
+  due_day?: number | null;
+}
+
+export interface BankStatement {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  bank_account_id?: string | null;
+  bank_name: string;
+  account_type: BankAccountType;
+  account_number: string;
+  file_name: string;
+  file_format: StatementFileFormat;
+  period_start: string | null;
+  period_end: string | null;
+  opening_balance: number | null;
+  closing_balance: number | null;
+  total_income: number;
+  total_expense: number;
+  imported_count: number;
+  reconciled_count: number;
+  created_at: string;
+}
+
+export interface BankStatementInput {
+  group_id: string | null;
+  bank_account_id?: string | null;
+  bank_name: string;
+  account_type: BankAccountType;
+  account_number: string;
+  file_name: string;
+  file_format: StatementFileFormat;
+  period_start: string | null;
+  period_end: string | null;
+  opening_balance: number | null;
+  closing_balance: number | null;
+  total_income: number;
+  total_expense: number;
+  imported_count: number;
+  reconciled_count: number;
+}
+
+export interface ScheduledItem {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  bank_account_id: string | null;
+  category_id: string | null;
+  kind: ScheduledItemKind;
+  type: TransactionType;
+  title: string;
+  amount: number;
+  total_installments: number | null;
+  paid_installments: number;
+  due_day: number | null;
+  next_due_date: string; // YYYY-MM-DD
+  last_paid_date: string | null;
+  status: ScheduledItemStatus;
+  notes: string;
+  created_at: string;
+}
+
+export interface ScheduledItemInput {
+  group_id: string | null;
+  bank_account_id: string | null;
+  category_id: string | null;
+  kind: ScheduledItemKind;
+  type: TransactionType;
+  title: string;
+  amount: number;
+  total_installments: number | null;
+  paid_installments?: number;
+  due_day: number | null;
+  next_due_date: string;
+  last_paid_date?: string | null;
+  status?: ScheduledItemStatus;
+  notes?: string;
+}
+
 export interface Transaction {
   id: string;
   user_id: string;
@@ -73,6 +182,13 @@ export interface Transaction {
   description: string;
   transaction_date: string; // YYYY-MM-DD
   receipt_path?: string | null;
+  reconciled?: boolean;
+  reconciled_at?: string | null;
+  bank_statement_id?: string | null;
+  bank_account_id?: string | null;
+  scheduled_item_id?: string | null;
+  bank_name?: string | null;
+  external_id?: string | null;
   created_at: string;
 }
 
@@ -121,6 +237,13 @@ export interface TransactionInput {
   description: string;
   transaction_date: string;
   receipt_path?: string | null;
+  reconciled?: boolean;
+  reconciled_at?: string | null;
+  bank_statement_id?: string | null;
+  bank_account_id?: string | null;
+  scheduled_item_id?: string | null;
+  bank_name?: string | null;
+  external_id?: string | null;
 }
 
 export interface GoalInput {

@@ -1,5 +1,9 @@
 import type {
   AuditLog,
+  BankAccount,
+  BankAccountInput,
+  BankStatement,
+  BankStatementInput,
   Category,
   FamilyGroup,
   FamilyMemberWithProfile,
@@ -9,6 +13,8 @@ import type {
   GoalWithContributions,
   MonthPeriod,
   Profile,
+  ScheduledItem,
+  ScheduledItemInput,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -69,13 +75,43 @@ export interface DataService {
 
   // Transactions
   getTransactions(userId: string, groupId: string | null, period: MonthPeriod): Promise<TransactionWithRelations[]>;
+  getTransactionsByDateRange(
+    userId: string,
+    groupId: string | null,
+    startDate: string,
+    endDate: string
+  ): Promise<TransactionWithRelations[]>;
   createTransaction(userId: string, input: TransactionInput): Promise<Transaction>;
+  createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]>;
   updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction>;
+  markTransactionsReconciled(
+    updates: Array<{
+      id: string;
+      bankStatementId: string;
+      bankAccountId?: string | null;
+      bankName: string;
+      externalId?: string | null;
+    }>
+  ): Promise<void>;
   deleteTransaction(transactionId: string): Promise<void>;
   uploadTransactionReceipt(userId: string, groupId: string | null, imageDataUrl: string): Promise<string>;
   getTransactionReceiptUrl(receiptPath: string): Promise<string | null>;
   deleteTransactionReceipt(receiptPath: string): Promise<void>;
   clearReceiptUrlCache?(): void;
+
+  // Bank Accounts & Statements
+  getBankAccounts(userId: string, groupId: string | null): Promise<BankAccount[]>;
+  createBankAccount(userId: string, input: BankAccountInput): Promise<BankAccount>;
+  updateBankAccount(accountId: string, updates: Partial<BankAccountInput>): Promise<BankAccount>;
+  deleteBankAccount(accountId: string): Promise<void>;
+  getBankStatements(userId: string, groupId: string | null): Promise<BankStatement[]>;
+  createBankStatement(userId: string, input: BankStatementInput): Promise<BankStatement>;
+
+  // Family Planning: Financings, Debt Installments, Recurring & Scheduled Items
+  getScheduledItems(userId: string, groupId: string | null): Promise<ScheduledItem[]>;
+  createScheduledItem(userId: string, input: ScheduledItemInput): Promise<ScheduledItem>;
+  updateScheduledItem(itemId: string, updates: Partial<ScheduledItemInput>): Promise<ScheduledItem>;
+  deleteScheduledItem(itemId: string): Promise<void>;
 
   // Goals
   getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]>;

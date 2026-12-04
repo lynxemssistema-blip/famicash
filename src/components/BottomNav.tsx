@@ -14,7 +14,7 @@ export function BottomNav({ onOpenQuickAdd }: BottomNavProps) {
   ];
 
   const rightTabs: { id: NavTab; label: string; Icon: typeof Home }[] = [
-    { id: 'goals', label: 'Metas', Icon: Target },
+    { id: 'goals', label: 'Planos', Icon: Target },
     {
       id: 'family',
       label: workspace.type === 'group' ? 'Grupo' : 'Perfil',

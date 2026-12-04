@@ -1,4 +1,4 @@
-import { Camera } from 'lucide-react';
+import { Camera, CheckCircle2 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CategoryIcon } from './CategoryIcon';
 import { formatCurrency, formatDateBR } from '../lib/format';
@@ -21,6 +21,7 @@ export function TransactionFeedItem({
   const authorName = transaction.author?.full_name || 'Membro';
   const categoryName = transaction.category?.name || (isIncome ? 'Receita' : 'Despesa');
   const hasReceipt = Boolean(transaction.receipt_path);
+  const isReconciled = Boolean(transaction.reconciled);
 
   return (
     <div
@@ -45,10 +46,23 @@ export function TransactionFeedItem({
         </span>
 
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <p className="text-sm font-semibold text-slate-900 truncate">
               {transaction.description}
             </p>
+            {isReconciled && (
+              <span
+                title={
+                  transaction.bank_name
+                    ? `Conciliado com extrato (${transaction.bank_name})`
+                    : 'Conciliado com extrato bancário'
+                }
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 text-[10px] font-bold shrink-0"
+              >
+                <CheckCircle2 className="w-3 h-3" />
+                <span>Conciliado</span>
+              </span>
+            )}
             {hasReceipt && (
               <button
                 type="button"

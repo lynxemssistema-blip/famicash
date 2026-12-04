@@ -2,6 +2,10 @@ import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
 import type {
   AuditLog,
+  BankAccount,
+  BankAccountInput,
+  BankStatement,
+  BankStatementInput,
   Category,
   FamilyGroup,
   FamilyMember,
@@ -13,6 +17,8 @@ import type {
   GoalWithContributions,
   MonthPeriod,
   Profile,
+  ScheduledItem,
+  ScheduledItemInput,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -38,6 +44,9 @@ interface DemoStore {
   transactions: Transaction[];
   goals: Goal[];
   contributions: GoalContribution[];
+  bankAccounts: BankAccount[];
+  bankStatements: BankStatement[];
+  scheduledItems: ScheduledItem[];
   auditLogs: AuditLog[];
 }
 
@@ -367,6 +376,133 @@ function createInitialSeed(): DemoStore {
     },
   ];
 
+  const bankAccounts: BankAccount[] = [
+    {
+      id: 'demo-acc-nu-personal',
+      user_id: DEMO_USERS.lucas,
+      group_id: null,
+      bank_name: 'Nubank',
+      account_type: 'checking',
+      account_number: '11223-4',
+      branch: '0001',
+      nickname: 'Conta Pessoal Lucas',
+      current_balance: 2001.6,
+      credit_limit: 0,
+      closing_day: null,
+      due_day: null,
+      created_at: now,
+    },
+    {
+      id: 'demo-acc-nu-group',
+      user_id: DEMO_USERS.lucas,
+      group_id: groupId,
+      bank_name: 'Nubank',
+      account_type: 'checking',
+      account_number: '94812-3',
+      branch: '0001',
+      nickname: 'Conta Conjunta Casa',
+      current_balance: 4932.2,
+      credit_limit: 0,
+      closing_day: null,
+      due_day: null,
+      created_at: now,
+    },
+    {
+      id: 'demo-acc-c6-card',
+      user_id: DEMO_USERS.maria,
+      group_id: groupId,
+      bank_name: 'C6 Bank',
+      account_type: 'credit_card',
+      account_number: '4829',
+      branch: '',
+      nickname: 'Cartão Família C6',
+      current_balance: 532.3,
+      credit_limit: 8000,
+      closing_day: 5,
+      due_day: 12,
+      created_at: now,
+    },
+  ];
+
+  const scheduledItems: ScheduledItem[] = [
+    {
+      id: 'demo-sched-1',
+      user_id: DEMO_USERS.lucas,
+      group_id: groupId,
+      bank_account_id: 'demo-acc-nu-group',
+      category_id: 'cat-exp-transport',
+      kind: 'financing',
+      type: 'expense',
+      title: 'Financiamento do Carro',
+      amount: 1380.0,
+      total_installments: 48,
+      paid_installments: 18,
+      due_day: 10,
+      next_due_date: monthDate(10),
+      last_paid_date: monthDate(10, -1),
+      status: 'active',
+      notes: 'Parcelas fixas em débito automático',
+      created_at: now,
+    },
+    {
+      id: 'demo-sched-2',
+      user_id: DEMO_USERS.maria,
+      group_id: groupId,
+      bank_account_id: 'demo-acc-c6-card',
+      category_id: 'cat-exp-home',
+      kind: 'debt_installment',
+      type: 'expense',
+      title: 'Sofá Sala (Parcelado Cartão)',
+      amount: 320.0,
+      total_installments: 10,
+      paid_installments: 3,
+      due_day: 12,
+      next_due_date: monthDate(12),
+      last_paid_date: monthDate(12, -1),
+      status: 'active',
+      notes: 'Fatura C6 final 4829',
+      created_at: now,
+    },
+    {
+      id: 'demo-sched-3',
+      user_id: DEMO_USERS.lucas,
+      group_id: groupId,
+      bank_account_id: 'demo-acc-nu-group',
+      category_id: 'cat-exp-bills',
+      kind: 'recurring',
+      type: 'expense',
+      title: 'Energia + Internet Fibra',
+      amount: 465.2,
+      total_installments: null,
+      paid_installments: 0,
+      due_day: 15,
+      next_due_date: monthDate(15),
+      last_paid_date: monthDate(15, -1),
+      status: 'active',
+      notes: 'Despesa recorrente mensal da casa',
+      created_at: now,
+    },
+    {
+      id: 'demo-sched-4',
+      user_id: DEMO_USERS.lucas,
+      group_id: groupId,
+      bank_account_id: 'demo-acc-nu-group',
+      category_id: 'cat-inc-salary',
+      kind: 'scheduled',
+      type: 'income',
+      title: 'Salário Lucas (Programado)',
+      amount: 5800.0,
+      total_installments: null,
+      paid_installments: 0,
+      due_day: 5,
+      next_due_date: monthDate(5, 1),
+      last_paid_date: monthDate(1),
+      status: 'active',
+      notes: 'Recebimento mensal previsto',
+      created_at: now,
+    },
+  ];
+
   return {
     currentUserId: null,
     profiles,
@@ -376,6 +512,9 @@ function createInitialSeed(): DemoStore {
     transactions,
     goals,
     contributions,
+    bankAccounts,
+    bankStatements: [],
+    scheduledItems,
     auditLogs: [
       {
         id: 'audit-seed-1',
@@ -432,6 +571,9 @@ function loadStore(): DemoStore {
         const parsed = JSON.parse(raw) as DemoStore;
         if (parsed && Array.isArray(parsed.profiles)) {
           if (!Array.isArray(parsed.auditLogs)) parsed.auditLogs = [];
+          if (!Array.isArray(parsed.bankAccounts)) parsed.bankAccounts = [];
+          if (!Array.isArray(parsed.bankStatements)) parsed.bankStatements = [];
+          if (!Array.isArray(parsed.scheduledItems)) parsed.scheduledItems = [];
           memoryStore = parsed;
           return memoryStore;
         }
@@ -849,6 +991,38 @@ export const demoService: DataService = {
       }));
   },
 
+  async getTransactionsByDateRange(
+    userId: string,
+    groupId: string | null,
+    startDate: string,
+    endDate: string
+  ): Promise<TransactionWithRelations[]> {
+    const store = loadStore();
+    const membership = groupId ? getMembership(store, userId, groupId) : undefined;
+    if (groupId && !membership) {
+      throw new Error('Você não tem permissão para acessar este grupo.');
+    }
+    const canViewAllGroupTx =
+      !groupId || membership?.role === 'admin' || membership?.can_view_group_balance === true;
+
+    return store.transactions
+      .filter((tx) => {
+        if (!groupId) {
+          if (tx.group_id !== null || tx.user_id !== userId) return false;
+        } else {
+          if (tx.group_id !== groupId) return false;
+          if (!canViewAllGroupTx && tx.user_id !== userId) return false;
+        }
+        return tx.transaction_date >= startDate && tx.transaction_date <= endDate;
+      })
+      .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date))
+      .map((tx) => ({
+        ...tx,
+        author: store.profiles.find((p) => p.id === tx.user_id) ?? null,
+        category: store.categories.find((c) => c.id === tx.category_id) ?? null,
+      }));
+  },
+
   async createTransaction(userId: string, input: TransactionInput): Promise<Transaction> {
     const store = loadStore();
     if (input.group_id && !getMembership(store, userId, input.group_id)) {
@@ -864,6 +1038,13 @@ export const demoService: DataService = {
       description: input.description.trim(),
       transaction_date: input.transaction_date,
       receipt_path: input.receipt_path ?? null,
+      reconciled: input.reconciled ?? false,
+      reconciled_at: input.reconciled_at ?? null,
+      bank_statement_id: input.bank_statement_id ?? null,
+      bank_account_id: input.bank_account_id ?? null,
+      scheduled_item_id: input.scheduled_item_id ?? null,
+      bank_name: input.bank_name ?? null,
+      external_id: input.external_id ?? null,
       created_at: new Date().toISOString(),
     };
     store.transactions.push(tx);
@@ -879,6 +1060,14 @@ export const demoService: DataService = {
     return { ...tx };
   },
 
+  async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
+    const created: Transaction[] = [];
+    for (const input of inputs) {
+      created.push(await this.createTransaction(userId, input));
+    }
+    return created;
+  },
+
   async updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction> {
     const store = loadStore();
     const idx = store.transactions.findIndex((t) => t.id === transactionId);
@@ -890,6 +1079,34 @@ export const demoService: DataService = {
     };
     saveStore(store);
     return { ...store.transactions[idx] };
+  },
+
+  async markTransactionsReconciled(
+    updates: Array<{
+      id: string;
+      bankStatementId: string;
+      bankAccountId?: string | null;
+      bankName: string;
+      externalId?: string | null;
+    }>
+  ): Promise<void> {
+    const store = loadStore();
+    const nowIso = new Date().toISOString();
+    for (const u of updates) {
+      const idx = store.transactions.findIndex((t) => t.id === u.id);
+      if (idx !== -1) {
+        store.transactions[idx] = {
+          ...store.transactions[idx],
+          reconciled: true,
+          reconciled_at: nowIso,
+          bank_statement_id: u.bankStatementId,
+          ...(u.bankAccountId !== undefined ? { bank_account_id: u.bankAccountId } : {}),
+          bank_name: u.bankName,
+          ...(u.externalId ? { external_id: u.externalId } : {}),
+        };
+      }
+    }
+    saveStore(store);
   },
 
   async deleteTransaction(transactionId: string): Promise<void> {
@@ -912,6 +1129,135 @@ export const demoService: DataService = {
 
   clearReceiptUrlCache(): void {
     // no-op in demo store
+  },
+
+  async getBankAccounts(userId: string, groupId: string | null): Promise<BankAccount[]> {
+    const store = loadStore();
+    return (store.bankAccounts ?? [])
+      .filter((a) => (groupId ? a.group_id === groupId : a.group_id === null && a.user_id === userId))
+      .map((a) => ({ ...a }));
+  },
+
+  async createBankAccount(userId: string, input: BankAccountInput): Promise<BankAccount> {
+    const store = loadStore();
+    const acc: BankAccount = {
+      id: uuid(),
+      user_id: userId,
+      group_id: input.group_id,
+      bank_name: input.bank_name.trim(),
+      account_type: input.account_type,
+      account_number: input.account_number.trim(),
+      branch: (input.branch ?? '').trim(),
+      nickname: (input.nickname ?? '').trim(),
+      current_balance: Number(input.current_balance ?? 0),
+      credit_limit: Number(input.credit_limit ?? 0),
+      closing_day: input.closing_day ?? null,
+      due_day: input.due_day ?? null,
+      created_at: new Date().toISOString(),
+    };
+    if (!Array.isArray(store.bankAccounts)) store.bankAccounts = [];
+    store.bankAccounts.push(acc);
+    saveStore(store);
+    return { ...acc };
+  },
+
+  async updateBankAccount(accountId: string, updates: Partial<BankAccountInput>): Promise<BankAccount> {
+    const store = loadStore();
+    const idx = (store.bankAccounts ?? []).findIndex((a) => a.id === accountId);
+    if (idx === -1) throw new Error('Conta bancária não encontrada.');
+    store.bankAccounts[idx] = { ...store.bankAccounts[idx], ...updates };
+    saveStore(store);
+    return { ...store.bankAccounts[idx] };
+  },
+
+  async deleteBankAccount(accountId: string): Promise<void> {
+    const store = loadStore();
+    store.bankAccounts = (store.bankAccounts ?? []).filter((a) => a.id !== accountId);
+    saveStore(store);
+  },
+
+  async getBankStatements(userId: string, groupId: string | null): Promise<BankStatement[]> {
+    const store = loadStore();
+    return (store.bankStatements ?? [])
+      .filter((s) => (groupId ? s.group_id === groupId : s.group_id === null && s.user_id === userId))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  },
+
+  async createBankStatement(userId: string, input: BankStatementInput): Promise<BankStatement> {
+    const store = loadStore();
+    const stmt: BankStatement = {
+      id: uuid(),
+      user_id: userId,
+      group_id: input.group_id,
+      bank_account_id: input.bank_account_id ?? null,
+      bank_name: input.bank_name,
+      account_type: input.account_type,
+      account_number: input.account_number,
+      file_name: input.file_name,
+      file_format: input.file_format,
+      period_start: input.period_start,
+      period_end: input.period_end,
+      opening_balance: input.opening_balance,
+      closing_balance: input.closing_balance,
+      total_income: input.total_income,
+      total_expense: input.total_expense,
+      imported_count: input.imported_count,
+      reconciled_count: input.reconciled_count,
+      created_at: new Date().toISOString(),
+    };
+    if (!Array.isArray(store.bankStatements)) store.bankStatements = [];
+    store.bankStatements.unshift(stmt);
+    saveStore(store);
+    return { ...stmt };
+  },
+
+  async getScheduledItems(userId: string, groupId: string | null): Promise<ScheduledItem[]> {
+    const store = loadStore();
+    return (store.scheduledItems ?? [])
+      .filter((s) => (groupId ? s.group_id === groupId : s.group_id === null && s.user_id === userId))
+      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
+  },
+
+  async createScheduledItem(userId: string, input: ScheduledItemInput): Promise<ScheduledItem> {
+    const store = loadStore();
+    const item: ScheduledItem = {
+      id: uuid(),
+      user_id: userId,
+      group_id: input.group_id,
+      bank_account_id: input.bank_account_id,
+      category_id: input.category_id,
+      kind: input.kind,
+      type: input.type,
+      title: input.title.trim(),
+      amount: Number(input.amount),
+      total_installments: input.total_installments,
+      paid_installments: Number(input.paid_installments ?? 0),
+      due_day: input.due_day,
+      next_due_date: input.next_due_date,
+      last_paid_date: input.last_paid_date ?? null,
+      status: input.status ?? 'active',
+      notes: (input.notes ?? '').trim(),
+      created_at: new Date().toISOString(),
+    };
+    if (!Array.isArray(store.scheduledItems)) store.scheduledItems = [];
+    store.scheduledItems.push(item);
+    saveStore(store);
+    return { ...item };
+  },
+
+  async updateScheduledItem(itemId: string, updates: Partial<ScheduledItemInput>): Promise<ScheduledItem> {
+    const store = loadStore();
+    const idx = (store.scheduledItems ?? []).findIndex((s) => s.id === itemId);
+    if (idx === -1) throw new Error('Programação não encontrada.');
+    store.scheduledItems[idx] = { ...store.scheduledItems[idx], ...updates };
+    saveStore(store);
+    return { ...store.scheduledItems[idx] };
+  },
+
+  async deleteScheduledItem(itemId: string): Promise<void> {
+    const store = loadStore();
+    store.scheduledItems = (store.scheduledItems ?? []).filter((s) => s.id !== itemId);
+    saveStore(store);
   },
 
   async getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]> {

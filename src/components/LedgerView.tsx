@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Filter, Search } from 'lucide-react';
+import { Filter, Landmark, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency, formatDateBR } from '../lib/format';
 import type { TransactionWithRelations } from '../types/database';
@@ -8,14 +8,22 @@ import { TransactionFeedItem } from './TransactionFeedItem';
 interface LedgerViewProps {
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onViewReceipt: (tx: TransactionWithRelations) => void;
+  onOpenReconciliation: () => void;
 }
 
-export function LedgerView({ onEditTransaction, onViewReceipt }: LedgerViewProps) {
-  const { workspace, transactions, categories, members, canViewGroupBalance } = useApp();
+export function LedgerView({
+  onEditTransaction,
+  onViewReceipt,
+  onOpenReconciliation,
+}: LedgerViewProps) {
+  const { workspace, transactions, categories, members, bankAccounts, canViewGroupBalance } =
+    useApp();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [reconciledFilter, setReconciledFilter] = useState<'all' | 'reconciled' | 'pending'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [memberFilter, setMemberFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>('all');
 
   const isGroup = workspace.type === 'group';
 
@@ -23,17 +31,30 @@ export function LedgerView({ onEditTransaction, onViewReceipt }: LedgerViewProps
     const q = search.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (reconciledFilter === 'reconciled' && !tx.reconciled) return false;
+      if (reconciledFilter === 'pending' && tx.reconciled) return false;
       if (categoryFilter !== 'all' && tx.category_id !== categoryFilter) return false;
+      if (accountFilter !== 'all' && tx.bank_account_id !== accountFilter) return false;
       if (isGroup && memberFilter !== 'all' && tx.user_id !== memberFilter) return false;
       if (q) {
         const desc = tx.description.toLowerCase();
         const cat = tx.category?.name.toLowerCase() ?? '';
         const author = tx.author?.full_name.toLowerCase() ?? '';
-        if (!desc.includes(q) && !cat.includes(q) && !author.includes(q)) return false;
+        const bank = tx.bank_name?.toLowerCase() ?? '';
+        if (!desc.includes(q) && !cat.includes(q) && !author.includes(q) && !bank.includes(q)) return false;
       }
       return true;
     });
-  }, [transactions, typeFilter, categoryFilter, memberFilter, search, isGroup]);
+  }, [
+    transactions,
+    typeFilter,
+    reconciledFilter,
+    categoryFilter,
+    accountFilter,
+    memberFilter,
+    search,
+    isGroup,
+  ]);
 
   const groupedByDate = useMemo(() => {
     const map = new Map<string, TransactionWithRelations[]>();
@@ -71,23 +92,58 @@ export function LedgerView({ onEditTransaction, onViewReceipt }: LedgerViewProps
           />
         </div>
 
-        {/* Type Filter Chips */}
-        <div className="flex items-center gap-2">
+        {/* Type Filter Chips + Importar Extrato */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Todos' },
+                { id: 'expense', label: 'Despesas' },
+                { id: 'income', label: 'Receitas' },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setTypeFilter(chip.id)}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  typeFilter === chip.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenReconciliation}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-xs transition-colors"
+          >
+            <Landmark className="w-3.5 h-3.5" />
+            <span>Importar Extrato</span>
+          </button>
+        </div>
+
+        {/* Reconciliation Status Filter */}
+        <div className="flex items-center gap-1.5">
           {(
             [
-              { id: 'all', label: 'Todos' },
-              { id: 'expense', label: 'Despesas' },
-              { id: 'income', label: 'Receitas' },
+              { id: 'all', label: 'Qualquer status' },
+              { id: 'reconciled', label: 'Conciliados' },
+              { id: 'pending', label: 'Não conciliados' },
             ] as const
           ).map((chip) => (
             <button
               key={chip.id}
               type="button"
-              onClick={() => setTypeFilter(chip.id)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                typeFilter === chip.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              onClick={() => setReconciledFilter(chip.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                reconciledFilter === chip.id
+                  ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                  : 'bg-white border border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
             >
               {chip.label}
@@ -126,6 +182,28 @@ export function LedgerView({ onEditTransaction, onViewReceipt }: LedgerViewProps
                 {members.map((m) => (
                   <option key={m.user_id} value={m.user_id}>
                     {m.profile.full_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {bankAccounts.length > 0 && (
+            <div className="relative flex items-center bg-white border border-slate-200 rounded-xl px-3 py-2 sm:col-span-2">
+              <Landmark className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
+              <select
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                aria-label="Filtrar por conta ou cartão"
+                className="w-full text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
+              >
+                <option value="all">Todas as contas e cartões</option>
+                {bankAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.nickname || acc.bank_name}
+                    {acc.account_number
+                      ? ` (${acc.account_type === 'credit_card' ? 'Final ' : ''}${acc.account_number})`
+                      : ''}
                   </option>
                 ))}
               </select>

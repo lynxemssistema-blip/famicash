@@ -87,6 +87,73 @@ create table if not exists public.categories (
   icon text not null default 'tag'
 );
 
+-- 1.5a. Contas Bancárias e Cartões de Crédito (Individuais ou Familiares)
+create table if not exists public.bank_accounts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  group_id uuid references public.family_groups(id) on delete cascade,
+  bank_name text not null,
+  account_type text not null check (account_type in ('checking', 'savings', 'credit_card')) default 'checking',
+  account_number text not null default '',
+  branch text not null default '',
+  nickname text not null default '',
+  current_balance numeric(12,2) not null default 0,
+  credit_limit numeric(12,2) not null default 0 check (credit_limit >= 0),
+  closing_day integer check (closing_day is null or (closing_day between 1 and 31)),
+  due_day integer check (due_day is null or (due_day between 1 and 31)),
+  created_at timestamptz not null default now()
+);
+
+-- 1.5b. Extratos Bancários & Faturas (Importação e Conciliação)
+create table if not exists public.bank_statements (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  group_id uuid references public.family_groups(id) on delete cascade,
+  bank_account_id uuid references public.bank_accounts(id) on delete set null,
+  bank_name text not null,
+  account_type text not null default 'checking' check (account_type in ('checking', 'savings', 'credit_card')),
+  account_number text not null default '',
+  file_name text not null default '',
+  file_format text not null check (file_format in ('ofx', 'csv', 'pdf')),
+  period_start date,
+  period_end date,
+  opening_balance numeric(12,2),
+  closing_balance numeric(12,2),
+  total_income numeric(12,2) not null default 0,
+  total_expense numeric(12,2) not null default 0,
+  imported_count integer not null default 0,
+  reconciled_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+alter table public.bank_statements
+  add column if not exists bank_account_id uuid references public.bank_accounts(id) on delete set null;
+alter table public.bank_statements
+  add column if not exists account_type text not null default 'checking';
+alter table public.bank_statements
+  add column if not exists account_number text not null default '';
+
+-- 1.5c. Financiamentos, Parcelas de Dívidas, Recorrências e Programações Familiares
+create table if not exists public.scheduled_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  group_id uuid references public.family_groups(id) on delete cascade,
+  bank_account_id uuid references public.bank_accounts(id) on delete set null,
+  category_id uuid references public.categories(id) on delete set null,
+  kind text not null check (kind in ('financing', 'debt_installment', 'recurring', 'scheduled')),
+  type text not null check (type in ('income', 'expense')),
+  title text not null,
+  amount numeric(12,2) not null check (amount > 0),
+  total_installments integer check (total_installments is null or total_installments > 0),
+  paid_installments integer not null default 0 check (paid_installments >= 0),
+  due_day integer check (due_day is null or (due_day between 1 and 31)),
+  next_due_date date not null,
+  last_paid_date date,
+  status text not null check (status in ('active', 'completed', 'paused')) default 'active',
+  notes text not null default '',
+  created_at timestamptz not null default now()
+);
+
 -- 1.6. Transações (Individuais se group_id IS NULL; Familiares se preenchido)
 create table if not exists public.transactions (
   id uuid primary key default gen_random_uuid(),
@@ -98,11 +165,32 @@ create table if not exists public.transactions (
   description text not null,
   transaction_date date not null default current_date,
   receipt_path text,
+  reconciled boolean not null default false,
+  reconciled_at timestamptz,
+  bank_statement_id uuid references public.bank_statements(id) on delete set null,
+  bank_account_id uuid references public.bank_accounts(id) on delete set null,
+  scheduled_item_id uuid references public.scheduled_items(id) on delete set null,
+  bank_name text,
+  external_id text,
   created_at timestamptz not null default now()
 );
 
 alter table public.transactions
   add column if not exists receipt_path text;
+alter table public.transactions
+  add column if not exists reconciled boolean not null default false;
+alter table public.transactions
+  add column if not exists reconciled_at timestamptz;
+alter table public.transactions
+  add column if not exists bank_statement_id uuid references public.bank_statements(id) on delete set null;
+alter table public.transactions
+  add column if not exists bank_account_id uuid references public.bank_accounts(id) on delete set null;
+alter table public.transactions
+  add column if not exists scheduled_item_id uuid references public.scheduled_items(id) on delete set null;
+alter table public.transactions
+  add column if not exists bank_name text;
+alter table public.transactions
+  add column if not exists external_id text;
 
 -- 1.7. Metas e Objetivos (Individuais ou Familiares)
 create table if not exists public.goals (
@@ -151,6 +239,16 @@ create index if not exists idx_transactions_user_group_date on public.transactio
 create index if not exists idx_transactions_group_date on public.transactions(group_id, transaction_date desc);
 create index if not exists idx_transactions_category_id on public.transactions(category_id);
 create index if not exists idx_transactions_personal_date on public.transactions(user_id, transaction_date desc) where group_id is null;
+create index if not exists idx_transactions_external_id on public.transactions(external_id) where external_id is not null;
+create index if not exists idx_transactions_bank_statement_id on public.transactions(bank_statement_id) where bank_statement_id is not null;
+create index if not exists idx_transactions_bank_account_id on public.transactions(bank_account_id) where bank_account_id is not null;
+create index if not exists idx_bank_statements_user_group on public.bank_statements(user_id, group_id, created_at desc);
+create index if not exists idx_bank_statements_group_date on public.bank_statements(group_id, created_at desc);
+create index if not exists idx_bank_statements_account_id on public.bank_statements(bank_account_id) where bank_account_id is not null;
+create index if not exists idx_bank_accounts_user_group on public.bank_accounts(user_id, group_id);
+create index if not exists idx_bank_accounts_group_id on public.bank_accounts(group_id);
+create index if not exists idx_scheduled_items_user_group_due on public.scheduled_items(user_id, group_id, next_due_date asc);
+create index if not exists idx_scheduled_items_group_due on public.scheduled_items(group_id, next_due_date asc);
 create index if not exists idx_goals_user_group on public.goals(user_id, group_id);
 create index if not exists idx_goals_group_id on public.goals(group_id);
 create index if not exists idx_goal_contributions_goal_id on public.goal_contributions(goal_id);
@@ -422,6 +520,21 @@ create trigger protect_goals_owner
   before update on public.goals
   for each row execute function public.protect_immutable_owner();
 
+drop trigger if exists protect_bank_statements_owner on public.bank_statements;
+create trigger protect_bank_statements_owner
+  before update on public.bank_statements
+  for each row execute function public.protect_immutable_owner();
+
+drop trigger if exists protect_bank_accounts_owner on public.bank_accounts;
+create trigger protect_bank_accounts_owner
+  before update on public.bank_accounts
+  for each row execute function public.protect_immutable_owner();
+
+drop trigger if exists protect_scheduled_items_owner on public.scheduled_items;
+create trigger protect_scheduled_items_owner
+  before update on public.scheduled_items
+  for each row execute function public.protect_immutable_owner();
+
 -- 3.6. Auditoria Automática para alterações em tabelas principais
 create or replace function public.audit_table_changes()
 returns trigger
@@ -529,6 +642,67 @@ begin
       v_action := 'transaction_deleted';
       v_summary := 'Excluiu lançamento "' || old.description || '" (R$ ' || trim(to_char(old.amount, '999999990D99')) || ')';
       v_meta := jsonb_build_object('amount', old.amount, 'description', old.description);
+    end if;
+
+  elsif tg_table_name = 'bank_statements' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'statement_imported';
+      v_summary := 'Conciliou extrato ' || new.bank_name || ' (' || upper(new.file_format) || '): '
+        || new.imported_count || ' novos, ' || new.reconciled_count || ' conciliados';
+      v_meta := jsonb_build_object(
+        'bank_name', new.bank_name,
+        'file_format', new.file_format,
+        'imported_count', new.imported_count,
+        'reconciled_count', new.reconciled_count
+      );
+    elsif tg_op = 'DELETE' then
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'statement_deleted';
+      v_summary := 'Excluiu extrato ' || old.bank_name || ' (' || old.file_name || ')';
+    else
+      return coalesce(new, old);
+    end if;
+
+  elsif tg_table_name = 'bank_accounts' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'bank_account_created';
+      v_summary := 'Cadastrou conta/cartão ' || new.bank_name
+        || (case when new.account_number <> '' then ' (' || new.account_number || ')' else '' end);
+      v_meta := jsonb_build_object('bank_name', new.bank_name, 'account_type', new.account_type);
+    elsif tg_op = 'DELETE' then
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'bank_account_deleted';
+      v_summary := 'Removeu conta/cartão ' || old.bank_name;
+    else
+      return coalesce(new, old);
+    end if;
+
+  elsif tg_table_name = 'scheduled_items' then
+    if tg_op = 'INSERT' then
+      v_actor_id := coalesce(v_actor_id, new.user_id);
+      v_group_id := new.group_id;
+      v_entity_id := new.id::text;
+      v_action := 'scheduled_item_created';
+      v_summary := 'Cadastrou programação "' || new.title || '" (R$ ' || trim(to_char(new.amount, '999999990D99')) || ')';
+      v_meta := jsonb_build_object('kind', new.kind, 'type', new.type, 'amount', new.amount);
+    elsif tg_op = 'DELETE' then
+      v_actor_id := coalesce(v_actor_id, old.user_id);
+      v_group_id := old.group_id;
+      v_entity_id := old.id::text;
+      v_action := 'scheduled_item_deleted';
+      v_summary := 'Removeu programação "' || old.title || '"';
+    else
+      return coalesce(new, old);
     end if;
 
   elsif tg_table_name = 'goals' then
@@ -650,6 +824,21 @@ create trigger audit_profiles
   after update on public.profiles
   for each row execute function public.audit_table_changes();
 
+drop trigger if exists audit_bank_statements on public.bank_statements;
+create trigger audit_bank_statements
+  after insert or delete on public.bank_statements
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_bank_accounts on public.bank_accounts;
+create trigger audit_bank_accounts
+  after insert or delete on public.bank_accounts
+  for each row execute function public.audit_table_changes();
+
+drop trigger if exists audit_scheduled_items on public.scheduled_items;
+create trigger audit_scheduled_items
+  after insert or delete on public.scheduled_items
+  for each row execute function public.audit_table_changes();
+
 -- ----------------------------------------------------------------------------
 -- 4. FUNÇÕES RPC (Entrada por Código de Convite & Regeneração)
 -- ----------------------------------------------------------------------------
@@ -727,6 +916,9 @@ alter table public.transactions enable row level security;
 alter table public.goals enable row level security;
 alter table public.goal_contributions enable row level security;
 alter table public.audit_logs enable row level security;
+alter table public.bank_statements enable row level security;
+alter table public.bank_accounts enable row level security;
+alter table public.scheduled_items enable row level security;
 
 -- 5.1. Policies: profiles
 drop policy if exists "profiles_select" on public.profiles;
@@ -1007,6 +1199,171 @@ create policy "audit_logs_insert" on public.audit_logs
   with check (
     (select auth.uid()) is not null
     and (user_id = (select auth.uid()) or public.is_super_admin())
+  );
+
+-- 5.8b. Policies: bank_statements
+drop policy if exists "bank_statements_select" on public.bank_statements;
+create policy "bank_statements_select" on public.bank_statements
+  for select to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.can_view_group_transactions(group_id))
+    )
+  );
+
+drop policy if exists "bank_statements_insert" on public.bank_statements;
+create policy "bank_statements_insert" on public.bank_statements
+  for insert to authenticated
+  with check (
+    public.is_super_admin()
+    or (
+      user_id = (select auth.uid())
+      and (
+        group_id is null
+        or public.is_group_member(group_id)
+      )
+    )
+  );
+
+drop policy if exists "bank_statements_update" on public.bank_statements;
+create policy "bank_statements_update" on public.bank_statements
+  for update to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+  )
+  with check (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+      and public.is_group_member(group_id)
+    )
+  );
+
+drop policy if exists "bank_statements_delete" on public.bank_statements;
+create policy "bank_statements_delete" on public.bank_statements
+  for delete to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+  );
+
+-- 5.8c. Policies: bank_accounts
+drop policy if exists "bank_accounts_select" on public.bank_accounts;
+create policy "bank_accounts_select" on public.bank_accounts
+  for select to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.can_view_group_transactions(group_id))
+    )
+  );
+
+drop policy if exists "bank_accounts_insert" on public.bank_accounts;
+create policy "bank_accounts_insert" on public.bank_accounts
+  for insert to authenticated
+  with check (
+    public.is_super_admin()
+    or (
+      user_id = (select auth.uid())
+      and (
+        group_id is null
+        or public.is_group_member(group_id)
+      )
+    )
+  );
+
+drop policy if exists "bank_accounts_update" on public.bank_accounts;
+create policy "bank_accounts_update" on public.bank_accounts
+  for update to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+  )
+  with check (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+      and public.is_group_member(group_id)
+    )
+  );
+
+drop policy if exists "bank_accounts_delete" on public.bank_accounts;
+create policy "bank_accounts_delete" on public.bank_accounts
+  for delete to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+  );
+
+-- 5.8d. Policies: scheduled_items
+drop policy if exists "scheduled_items_select" on public.scheduled_items;
+create policy "scheduled_items_select" on public.scheduled_items
+  for select to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.can_view_group_transactions(group_id))
+    )
+  );
+
+drop policy if exists "scheduled_items_insert" on public.scheduled_items;
+create policy "scheduled_items_insert" on public.scheduled_items
+  for insert to authenticated
+  with check (
+    public.is_super_admin()
+    or (
+      user_id = (select auth.uid())
+      and (
+        group_id is null
+        or public.is_group_member(group_id)
+      )
+    )
+  );
+
+drop policy if exists "scheduled_items_update" on public.scheduled_items;
+create policy "scheduled_items_update" on public.scheduled_items
+  for update to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+  )
+  with check (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+      and public.is_group_member(group_id)
+    )
+  );
+
+drop policy if exists "scheduled_items_delete" on public.scheduled_items;
+create policy "scheduled_items_delete" on public.scheduled_items
+  for delete to authenticated
+  using (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
   );
 
 -- 5.9. Privilégios mínimos de execução nas funções

@@ -95,6 +95,22 @@ export function shiftMonthPeriod(
   return { year: newYear, month: newMonth };
 }
 
+export function addMonthsToISO(
+  isoDate: string,
+  monthsToAdd = 1,
+  preferredDay?: number | null
+): string {
+  const [yStr, mStr, dStr] = isoDate.slice(0, 10).split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const month = Number(mStr) || 1;
+  const day = preferredDay && preferredDay >= 1 && preferredDay <= 31 ? preferredDay : Number(dStr) || 1;
+
+  const shifted = shiftMonthPeriod({ year, month }, monthsToAdd);
+  const maxDayInTarget = new Date(Date.UTC(shifted.year, shifted.month, 0)).getUTCDate();
+  const clampedDay = Math.min(Math.max(1, day), maxDayInTarget);
+  return `${shifted.year}-${String(shifted.month).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 export function getInitials(name: string | null | undefined): string {
   if (!name) return '?';
   const parts = name

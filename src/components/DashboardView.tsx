@@ -1,7 +1,17 @@
-import { useRef, type ChangeEvent } from 'react';
-import { Camera, ChevronRight, Plus, ReceiptText, Sparkles } from 'lucide-react';
+import { useRef, useState, type ChangeEvent } from 'react';
+import {
+  CalendarClock,
+  Camera,
+  CheckCircle2,
+  ChevronRight,
+  Landmark,
+  Plus,
+  ReceiptText,
+  Sparkles,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { GoalWithContributions, TransactionWithRelations } from '../types/database';
+import { formatCurrency, formatDateBR, getTodayISO } from '../lib/format';
+import type { GoalWithContributions, ScheduledItem, TransactionWithRelations } from '../types/database';
 import { FinancialThermometer } from './FinancialThermometer';
 import { GoalsCarousel } from './GoalsCarousel';
 import { TransactionFeedItem } from './TransactionFeedItem';
@@ -9,6 +19,7 @@ import { TransactionFeedItem } from './TransactionFeedItem';
 interface DashboardViewProps {
   onOpenQuickAdd: () => void;
   onScanReceiptFile: (file: File) => void;
+  onOpenReconciliation: () => void;
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onViewReceipt: (tx: TransactionWithRelations) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
@@ -17,15 +28,40 @@ interface DashboardViewProps {
 export function DashboardView({
   onOpenQuickAdd,
   onScanReceiptFile,
+  onOpenReconciliation,
   onEditTransaction,
   onViewReceipt,
   onContributeGoal,
 }: DashboardViewProps) {
-  const { workspace, transactions, setActiveTab, isLoadingData } = useApp();
+  const {
+    workspace,
+    transactions,
+    scheduledItems,
+    payScheduledItem,
+    setActiveTab,
+    isLoadingData,
+    showToast,
+  } = useApp();
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const [payingId, setPayingId] = useState<string | null>(null);
 
   const isGroup = workspace.type === 'group';
   const recentTransactions = transactions.slice(0, 6);
+  const upcomingSchedules = scheduledItems
+    .filter((item) => item.status === 'active')
+    .slice(0, 3);
+  const today = getTodayISO();
+
+  async function handleQuickPay(item: ScheduledItem) {
+    setPayingId(item.id);
+    try {
+      await payScheduledItem(item);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao registrar baixa.', 'error');
+    } finally {
+      setPayingId(null);
+    }
+  }
 
   function handleCameraPick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -71,6 +107,96 @@ export function DashboardView({
           <ChevronRight className="w-4 h-4 text-emerald-100 shrink-0" />
         </button>
       </div>
+
+      {/* Bank Statement & Credit Card Reconciliation Quick Action */}
+      <button
+        type="button"
+        onClick={onOpenReconciliation}
+        className="w-full rounded-2xl bg-white hover:bg-sky-50/70 active:scale-[0.99] border border-sky-200/80 p-3.5 shadow-xs flex items-center justify-between gap-3 transition-all text-left"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+            <Landmark className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900 truncate">
+              Importar Extrato / Fatura e Conciliar
+            </p>
+            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+              Nubank, C6, Itaú, BB • OFX, CSV e PDF com auto-identificação
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-sky-600 shrink-0" />
+      </button>
+
+      {/* Upcoming Financings, Debt Installments & Recurring Bills */}
+      {upcomingSchedules.length > 0 && (
+        <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-2.5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <CalendarClock className="w-4 h-4 text-amber-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Vencimentos e Parcelas
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('goals')}
+              className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+            >
+              <span>Ver planos</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {upcomingSchedules.map((item) => {
+              const isOverdue = item.next_due_date < today;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-100 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{item.title}</p>
+                    <p
+                      className={`text-[11px] ${
+                        isOverdue ? 'text-rose-600 font-semibold' : 'text-slate-500'
+                      }`}
+                    >
+                      {isOverdue ? 'Atrasado: ' : 'Vence: '}
+                      {formatDateBR(item.next_due_date)}
+                      {item.total_installments
+                        ? ` • ${item.paid_installments}/${item.total_installments}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`font-bold tabular-nums ${
+                        item.type === 'income' ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {formatCurrency(item.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={payingId === item.id}
+                      onClick={() => handleQuickPay(item)}
+                      title={item.type === 'income' ? 'Confirmar recebimento' : 'Registrar pagamento'}
+                      className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{item.type === 'income' ? 'Receber' : 'Pagar'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <GoalsCarousel
         onContribute={onContributeGoal}

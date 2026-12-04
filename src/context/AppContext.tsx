@@ -1,11 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { formatMonthYear, getCurrentMonthPeriod, shiftMonthPeriod } from '../lib/format';
+import { addMonthsToISO, formatMonthYear, getCurrentMonthPeriod, getTodayISO, shiftMonthPeriod } from '../lib/format';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { AuthUser, DataService } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
 import { supabaseService } from '../services/supabaseService';
 import type {
   AuditLog,
+  BankAccount,
+  BankAccountInput,
+  BankAccountType,
+  BankStatement,
   Category,
   FamilyMemberWithProfile,
   Goal,
@@ -13,12 +17,16 @@ import type {
   GoalWithContributions,
   MonthPeriod,
   Profile,
+  ScheduledItem,
+  ScheduledItemInput,
+  StatementFileFormat,
   Transaction,
   TransactionInput,
   TransactionWithRelations,
   UserGroupMembership,
   Workspace,
 } from '../types/database';
+import type { ParsedStatementEntry } from '../lib/bankStatement';
 
 export type AppMode = 'supabase' | 'demo';
 export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
@@ -26,6 +34,27 @@ export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
 export type ReceiptEditAction =
   | { action: 'replace'; dataUrl: string; groupId: string | null; oldReceiptPath?: string | null }
   | { action: 'remove'; oldReceiptPath?: string | null };
+
+export interface ReconciliationApplyParams {
+  groupId: string | null;
+  bankName: string;
+  accountType: BankAccountType;
+  accountNumber: string;
+  branch: string;
+  autoCreateAccount: boolean;
+  bankAccountId: string | null;
+  fileName: string;
+  fileFormat: StatementFileFormat;
+  periodStart: string | null;
+  periodEnd: string | null;
+  openingBalance: number | null;
+  closingBalance: number | null;
+  totalIncome: number;
+  totalExpense: number;
+  includeOpeningBalance: boolean;
+  newEntries: ParsedStatementEntry[];
+  matchedUpdates: Array<{ id: string; externalId?: string | null }>;
+}
 
 interface ToastMessage {
   id: number;
@@ -51,6 +80,9 @@ interface AppContextValue {
   categories: Category[];
   transactions: TransactionWithRelations[];
   goals: GoalWithContributions[];
+  bankAccounts: BankAccount[];
+  bankStatements: BankStatement[];
+  scheduledItems: ScheduledItem[];
   pendingInviteCode: string | null;
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
@@ -102,6 +134,21 @@ interface AppContextValue {
   ) => Promise<void>;
   removeTransaction: (transactionId: string) => Promise<void>;
   getReceiptUrl: (receiptPath: string) => Promise<string | null>;
+  getTransactionsByDateRange: (
+    groupId: string | null,
+    startDate: string,
+    endDate: string
+  ) => Promise<TransactionWithRelations[]>;
+  applyBankReconciliation: (
+    params: ReconciliationApplyParams
+  ) => Promise<{ importedCount: number; reconciledCount: number }>;
+  addBankAccount: (input: BankAccountInput) => Promise<BankAccount>;
+  editBankAccount: (accountId: string, updates: Partial<BankAccountInput>) => Promise<void>;
+  removeBankAccount: (accountId: string) => Promise<void>;
+  addScheduledItem: (input: ScheduledItemInput) => Promise<ScheduledItem>;
+  editScheduledItem: (itemId: string, updates: Partial<ScheduledItemInput>) => Promise<void>;
+  removeScheduledItem: (itemId: string) => Promise<void>;
+  payScheduledItem: (item: ScheduledItem, paymentDate?: string) => Promise<void>;
   addGoal: (input: GoalInput) => Promise<Goal>;
   editGoal: (goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>) => Promise<void>;
   removeGoal: (goalId: string) => Promise<void>;
@@ -160,6 +207,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
   const [goals, setGoals] = useState<GoalWithContributions[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [bankStatements, setBankStatements] = useState<BankStatement[]>([]);
+  const [scheduledItems, setScheduledItems] = useState<ScheduledItem[]>([]);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
@@ -226,6 +276,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCategories([]);
         setTransactions([]);
         setGoals([]);
+        setBankAccounts([]);
+        setBankStatements([]);
+        setScheduledItems([]);
         setAllProfiles([]);
         setAuditLogs([]);
         service.clearReceiptUrlCache?.();
@@ -262,17 +315,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsLoadingData(true);
     try {
       const groupId = workspace.type === 'group' ? workspace.group.id : null;
-      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers] =
-        await Promise.all([
-          service.getCategories(user.id, groupId),
-          service.getTransactions(user.id, groupId, period),
-          service.getGoals(user.id, groupId),
-          groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
-        ]);
+      const [
+        loadedCategories,
+        loadedTransactions,
+        loadedGoals,
+        loadedMembers,
+        loadedAccounts,
+        loadedStatements,
+        loadedScheduled,
+      ] = await Promise.all([
+        service.getCategories(user.id, groupId),
+        service.getTransactions(user.id, groupId, period),
+        service.getGoals(user.id, groupId),
+        groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
+        service.getBankAccounts(user.id, groupId),
+        service.getBankStatements(user.id, groupId),
+        service.getScheduledItems(user.id, groupId),
+      ]);
       setCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
+      setBankAccounts(loadedAccounts);
+      setBankStatements(loadedStatements);
+      setScheduledItems(loadedScheduled);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
       showToast(msg, 'error');
@@ -392,6 +458,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCategories([]);
     setTransactions([]);
     setGoals([]);
+    setBankAccounts([]);
+    setBankStatements([]);
+    setScheduledItems([]);
     setAllProfiles([]);
     setAuditLogs([]);
     service.clearReceiptUrlCache?.();
@@ -755,6 +824,280 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [service]
   );
 
+  const getTransactionsByDateRange = useCallback(
+    async (groupId: string | null, startDate: string, endDate: string) => {
+      if (!user) return [];
+      return service.getTransactionsByDateRange(user.id, groupId, startDate, endDate);
+    },
+    [user, service]
+  );
+
+  const addBankAccount = useCallback(
+    async (input: BankAccountInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const created = await service.createBankAccount(user.id, input);
+      await refreshWorkspaceData();
+      showToast(`Conta/cartão "${created.nickname || created.bank_name}" cadastrado!`);
+      return created;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const editBankAccount = useCallback(
+    async (accountId: string, updates: Partial<BankAccountInput>) => {
+      await service.updateBankAccount(accountId, updates);
+      await refreshWorkspaceData();
+      showToast('Conta/cartão atualizado!');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const removeBankAccount = useCallback(
+    async (accountId: string) => {
+      await service.deleteBankAccount(accountId);
+      await refreshWorkspaceData();
+      showToast('Conta/cartão removido.');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const addScheduledItem = useCallback(
+    async (input: ScheduledItemInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const created = await service.createScheduledItem(user.id, input);
+      await refreshWorkspaceData();
+      showToast('Programação cadastrada com sucesso!');
+      return created;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const editScheduledItem = useCallback(
+    async (itemId: string, updates: Partial<ScheduledItemInput>) => {
+      await service.updateScheduledItem(itemId, updates);
+      await refreshWorkspaceData();
+      showToast('Programação atualizada!');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const removeScheduledItem = useCallback(
+    async (itemId: string) => {
+      await service.deleteScheduledItem(itemId);
+      await refreshWorkspaceData();
+      showToast('Programação removida.');
+    },
+    [service, refreshWorkspaceData, showToast]
+  );
+
+  const payScheduledItem = useCallback(
+    async (item: ScheduledItem, paymentDate = getTodayISO()) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const isInstallmentBased = item.total_installments !== null && item.total_installments > 0;
+      const nextPaid = item.paid_installments + 1;
+      const installmentSuffix = isInstallmentBased
+        ? ` (${Math.min(nextPaid, item.total_installments!)}/${item.total_installments})`
+        : '';
+
+      await service.createTransaction(user.id, {
+        group_id: item.group_id,
+        category_id: item.category_id,
+        bank_account_id: item.bank_account_id,
+        scheduled_item_id: item.id,
+        type: item.type,
+        amount: item.amount,
+        description: `${item.title}${installmentSuffix}`.slice(0, 80),
+        transaction_date: paymentDate,
+      });
+
+      const isCompleted =
+        (isInstallmentBased && nextPaid >= item.total_installments!) ||
+        (item.kind === 'scheduled' && !isInstallmentBased);
+
+      const nextDueDate = addMonthsToISO(item.next_due_date, 1, item.due_day);
+
+      await service
+        .updateScheduledItem(item.id, {
+          paid_installments: isInstallmentBased ? nextPaid : item.paid_installments,
+          last_paid_date: paymentDate,
+          next_due_date: nextDueDate,
+          status: isCompleted ? 'completed' : 'active',
+        })
+        .catch(() => undefined);
+
+      const [yearStr, monthStr] = paymentDate.slice(0, 10).split('-');
+      const txYear = Number(yearStr);
+      const txMonth = Number(monthStr);
+      const movedMonth =
+        Number.isFinite(txYear) &&
+        Number.isFinite(txMonth) &&
+        (txYear !== period.year || txMonth !== period.month);
+
+      if (movedMonth) {
+        setPeriod({ year: txYear, month: txMonth });
+      } else {
+        await refreshWorkspaceData();
+      }
+      showToast(
+        isCompleted
+          ? `"${item.title}" quitado/concluído e lançado no extrato!`
+          : `${item.type === 'income' ? 'Recebimento' : 'Pagamento'} de "${item.title}" lançado!`
+      );
+    },
+    [user, service, period.year, period.month, refreshWorkspaceData, showToast]
+  );
+
+  const applyBankReconciliation = useCallback(
+    async (params: ReconciliationApplyParams) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+
+      let resolvedAccountId = params.bankAccountId;
+      if (!resolvedAccountId && params.autoCreateAccount) {
+        const typeLabel =
+          params.accountType === 'credit_card'
+            ? `Cartão ${params.bankName}${params.accountNumber ? ` final ${params.accountNumber}` : ''}`
+            : `${params.bankName}${params.accountNumber ? ` ${params.accountNumber}` : ''}`;
+        const createdAcc = await service.createBankAccount(user.id, {
+          group_id: params.groupId,
+          bank_name: params.bankName,
+          account_type: params.accountType,
+          account_number: params.accountNumber,
+          branch: params.branch,
+          nickname: typeLabel,
+          current_balance: params.closingBalance ?? 0,
+        });
+        resolvedAccountId = createdAcc.id;
+      } else if (resolvedAccountId && params.closingBalance !== null) {
+        await service
+          .updateBankAccount(resolvedAccountId, { current_balance: params.closingBalance })
+          .catch(() => undefined);
+      }
+
+      const nowIso = new Date().toISOString();
+      const hasOpeningEntry =
+        params.includeOpeningBalance &&
+        params.openingBalance !== null &&
+        params.openingBalance !== 0;
+      const totalToImport = params.newEntries.length + (hasOpeningEntry ? 1 : 0);
+
+      const statement = await service.createBankStatement(user.id, {
+        group_id: params.groupId,
+        bank_account_id: resolvedAccountId,
+        bank_name: params.bankName,
+        account_type: params.accountType,
+        account_number: params.accountNumber,
+        file_name: params.fileName,
+        file_format: params.fileFormat,
+        period_start: params.periodStart,
+        period_end: params.periodEnd,
+        opening_balance: params.openingBalance,
+        closing_balance: params.closingBalance,
+        total_income: params.totalIncome,
+        total_expense: params.totalExpense,
+        imported_count: totalToImport,
+        reconciled_count: params.matchedUpdates.length,
+      });
+
+      const batchInputs: TransactionInput[] = params.newEntries.map((e) => ({
+        group_id: params.groupId,
+        category_id: e.category_id || null,
+        type: e.type,
+        amount: e.amount,
+        description: e.description,
+        transaction_date: e.transaction_date,
+        reconciled: true,
+        reconciled_at: nowIso,
+        bank_statement_id: statement.id,
+        bank_account_id: resolvedAccountId,
+        bank_name: params.bankName,
+        external_id: e.external_id,
+      }));
+
+      if (hasOpeningEntry && params.openingBalance !== null) {
+        const openingDate =
+          params.periodStart ?? params.newEntries[0]?.transaction_date ?? getTodayISO();
+        batchInputs.unshift({
+          group_id: params.groupId,
+          category_id: null,
+          type: params.openingBalance > 0 ? 'income' : 'expense',
+          amount: Math.round(Math.abs(params.openingBalance) * 100) / 100,
+          description: `Saldo Inicial (${params.bankName})`,
+          transaction_date: openingDate,
+          reconciled: true,
+          reconciled_at: nowIso,
+          bank_statement_id: statement.id,
+          bank_account_id: resolvedAccountId,
+          bank_name: params.bankName,
+          external_id: `opening_${statement.id}`,
+        });
+      }
+
+      if (batchInputs.length > 0) {
+        await service.createTransactionsBatch(user.id, batchInputs);
+      }
+
+      if (params.matchedUpdates.length > 0) {
+        await service.markTransactionsReconciled(
+          params.matchedUpdates.map((m) => ({
+            id: m.id,
+            bankStatementId: statement.id,
+            bankAccountId: resolvedAccountId,
+            bankName: params.bankName,
+            externalId: m.externalId,
+          }))
+        );
+      }
+
+      const targetDate =
+        params.periodEnd ?? params.newEntries[0]?.transaction_date ?? params.periodStart;
+      let movedMonth = false;
+      let targetYear = period.year;
+      let targetMonth = period.month;
+      if (targetDate) {
+        const [yStr, mStr] = targetDate.slice(0, 10).split('-');
+        targetYear = Number(yStr);
+        targetMonth = Number(mStr);
+        movedMonth =
+          Number.isFinite(targetYear) &&
+          Number.isFinite(targetMonth) &&
+          (targetYear !== period.year || targetMonth !== period.month);
+      }
+
+      const currentGroupId = workspace.type === 'group' ? workspace.group.id : null;
+      const movedWorkspace = params.groupId !== currentGroupId;
+
+      if (movedMonth) setPeriod({ year: targetYear, month: targetMonth });
+      if (movedWorkspace) {
+        if (params.groupId) setWorkspaceToGroup(params.groupId);
+        else setWorkspaceToPersonal();
+      }
+      if (!movedMonth && !movedWorkspace) {
+        await refreshWorkspaceData();
+      }
+
+      const monthText = movedMonth ? ` em ${formatMonthYear(targetYear, targetMonth)}` : '';
+      showToast(
+        `Conciliação concluída${monthText}: ${batchInputs.length} importados e ${params.matchedUpdates.length} conciliados!`
+      );
+
+      return {
+        importedCount: batchInputs.length,
+        reconciledCount: params.matchedUpdates.length,
+      };
+    },
+    [
+      user,
+      service,
+      period.year,
+      period.month,
+      workspace,
+      setWorkspaceToGroup,
+      setWorkspaceToPersonal,
+      refreshWorkspaceData,
+      showToast,
+    ]
+  );
+
   const addGoal = useCallback(
     async (input: GoalInput) => {
       if (!user) throw new Error('Usuário não autenticado.');
@@ -811,6 +1154,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     categories,
     transactions,
     goals,
+    bankAccounts,
+    bankStatements,
+    scheduledItems,
     pendingInviteCode,
     toast,
     isGroupAdmin,
@@ -849,6 +1195,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     editTransaction,
     removeTransaction,
     getReceiptUrl,
+    getTransactionsByDateRange,
+    applyBankReconciliation,
+    addBankAccount,
+    editBankAccount,
+    removeBankAccount,
+    addScheduledItem,
+    editScheduledItem,
+    removeScheduledItem,
+    payScheduledItem,
     addGoal,
     editGoal,
     removeGoal,

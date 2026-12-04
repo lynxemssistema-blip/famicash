@@ -5,6 +5,10 @@ const receiptUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const RECEIPT_CACHE_TTL_MS = 50 * 60 * 1000;
 import type {
   AuditLog,
+  BankAccount,
+  BankAccountInput,
+  BankStatement,
+  BankStatementInput,
   Category,
   FamilyGroup,
   FamilyMember,
@@ -16,6 +20,8 @@ import type {
   GoalWithContributions,
   MonthPeriod,
   Profile,
+  ScheduledItem,
+  ScheduledItemInput,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -59,6 +65,104 @@ function getMonthDateBounds(period: MonthPeriod): { start: string; end: string }
   const lastDay = new Date(period.year, period.month, 0).getDate();
   const end = `${period.year}-${String(period.month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
   return { start, end };
+}
+
+function mapTransactionRecord(row: Record<string, unknown>): Transaction {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    group_id: row.group_id ? String(row.group_id) : null,
+    category_id: row.category_id ? String(row.category_id) : null,
+    type: row.type as TransactionType,
+    amount: Number(row.amount),
+    description: String(row.description),
+    transaction_date: String(row.transaction_date),
+    receipt_path: row.receipt_path ? String(row.receipt_path) : null,
+    reconciled: Boolean(row.reconciled),
+    reconciled_at: row.reconciled_at ? String(row.reconciled_at) : null,
+    bank_statement_id: row.bank_statement_id ? String(row.bank_statement_id) : null,
+    bank_account_id: row.bank_account_id ? String(row.bank_account_id) : null,
+    scheduled_item_id: row.scheduled_item_id ? String(row.scheduled_item_id) : null,
+    bank_name: row.bank_name ? String(row.bank_name) : null,
+    external_id: row.external_id ? String(row.external_id) : null,
+    created_at: String(row.created_at),
+  };
+}
+
+function mapTransactionWithRelations(row: Record<string, unknown>): TransactionWithRelations {
+  return {
+    ...mapTransactionRecord(row),
+    author: (row.author as Profile | null) ?? null,
+    category: (row.category as Category | null) ?? null,
+  };
+}
+
+function mapBankAccountRow(row: Record<string, unknown>): BankAccount {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    group_id: row.group_id ? String(row.group_id) : null,
+    bank_name: String(row.bank_name),
+    account_type: (row.account_type as BankAccount['account_type']) ?? 'checking',
+    account_number: String(row.account_number ?? ''),
+    branch: String(row.branch ?? ''),
+    nickname: String(row.nickname ?? ''),
+    current_balance: Number(row.current_balance ?? 0),
+    credit_limit: Number(row.credit_limit ?? 0),
+    closing_day: row.closing_day !== null && row.closing_day !== undefined ? Number(row.closing_day) : null,
+    due_day: row.due_day !== null && row.due_day !== undefined ? Number(row.due_day) : null,
+    created_at: String(row.created_at),
+  };
+}
+
+function mapBankStatementRow(row: Record<string, unknown>): BankStatement {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    group_id: row.group_id ? String(row.group_id) : null,
+    bank_account_id: row.bank_account_id ? String(row.bank_account_id) : null,
+    bank_name: String(row.bank_name),
+    account_type: (row.account_type as BankStatement['account_type']) ?? 'checking',
+    account_number: String(row.account_number ?? ''),
+    file_name: String(row.file_name ?? ''),
+    file_format: (row.file_format as BankStatement['file_format']) ?? 'csv',
+    period_start: row.period_start ? String(row.period_start) : null,
+    period_end: row.period_end ? String(row.period_end) : null,
+    opening_balance:
+      row.opening_balance !== null && row.opening_balance !== undefined ? Number(row.opening_balance) : null,
+    closing_balance:
+      row.closing_balance !== null && row.closing_balance !== undefined ? Number(row.closing_balance) : null,
+    total_income: Number(row.total_income ?? 0),
+    total_expense: Number(row.total_expense ?? 0),
+    imported_count: Number(row.imported_count ?? 0),
+    reconciled_count: Number(row.reconciled_count ?? 0),
+    created_at: String(row.created_at),
+  };
+}
+
+function mapScheduledItemRow(row: Record<string, unknown>): ScheduledItem {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    group_id: row.group_id ? String(row.group_id) : null,
+    bank_account_id: row.bank_account_id ? String(row.bank_account_id) : null,
+    category_id: row.category_id ? String(row.category_id) : null,
+    kind: (row.kind as ScheduledItem['kind']) ?? 'recurring',
+    type: (row.type as TransactionType) ?? 'expense',
+    title: String(row.title),
+    amount: Number(row.amount ?? 0),
+    total_installments:
+      row.total_installments !== null && row.total_installments !== undefined
+        ? Number(row.total_installments)
+        : null,
+    paid_installments: Number(row.paid_installments ?? 0),
+    due_day: row.due_day !== null && row.due_day !== undefined ? Number(row.due_day) : null,
+    next_due_date: String(row.next_due_date),
+    last_paid_date: row.last_paid_date ? String(row.last_paid_date) : null,
+    status: (row.status as ScheduledItem['status']) ?? 'active',
+    notes: String(row.notes ?? ''),
+    created_at: String(row.created_at),
+  };
 }
 
 export const supabaseService: DataService = {
@@ -465,20 +569,33 @@ export const supabaseService: DataService = {
     const { data, error } = await query;
     if (error) throw translateError(error, 'Erro ao carregar lançamentos.');
 
-    return (data ?? []).map((row: Record<string, unknown>) => ({
-      id: String(row.id),
-      user_id: String(row.user_id),
-      group_id: row.group_id ? String(row.group_id) : null,
-      category_id: row.category_id ? String(row.category_id) : null,
-      type: row.type as TransactionType,
-      amount: Number(row.amount),
-      description: String(row.description),
-      transaction_date: String(row.transaction_date),
-      receipt_path: row.receipt_path ? String(row.receipt_path) : null,
-      created_at: String(row.created_at),
-      author: (row.author as Profile | null) ?? null,
-      category: (row.category as Category | null) ?? null,
-    }));
+    return (data ?? []).map((row) => mapTransactionWithRelations(row as Record<string, unknown>));
+  },
+
+  async getTransactionsByDateRange(
+    userId: string,
+    groupId: string | null,
+    startDate: string,
+    endDate: string
+  ): Promise<TransactionWithRelations[]> {
+    const client = requireClient();
+    let query = client
+      .from('transactions')
+      .select('*, author:profiles!transactions_user_id_fkey(*), category:categories(*)')
+      .gte('transaction_date', startDate)
+      .lte('transaction_date', endDate)
+      .order('transaction_date', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+
+    const { data, error } = await query;
+    if (error) throw translateError(error, 'Erro ao buscar lançamentos do período.');
+    return (data ?? []).map((row) => mapTransactionWithRelations(row as Record<string, unknown>));
   },
 
   async createTransaction(userId: string, input: TransactionInput): Promise<Transaction> {
@@ -494,15 +611,43 @@ export const supabaseService: DataService = {
         description: input.description.trim(),
         transaction_date: input.transaction_date,
         receipt_path: input.receipt_path ?? null,
+        reconciled: input.reconciled ?? false,
+        reconciled_at: input.reconciled_at ?? null,
+        bank_statement_id: input.bank_statement_id ?? null,
+        bank_account_id: input.bank_account_id ?? null,
+        scheduled_item_id: input.scheduled_item_id ?? null,
+        bank_name: input.bank_name ?? null,
+        external_id: input.external_id ?? null,
       })
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao salvar lançamento.');
-    return {
-      ...data,
-      amount: Number(data.amount),
-      receipt_path: data.receipt_path ? String(data.receipt_path) : null,
-    };
+    return mapTransactionRecord(data as Record<string, unknown>);
+  },
+
+  async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
+    if (inputs.length === 0) return [];
+    const client = requireClient();
+    const rows = inputs.map((input) => ({
+      user_id: userId,
+      group_id: input.group_id,
+      category_id: input.category_id,
+      type: input.type,
+      amount: input.amount,
+      description: input.description.trim(),
+      transaction_date: input.transaction_date,
+      receipt_path: input.receipt_path ?? null,
+      reconciled: input.reconciled ?? false,
+      reconciled_at: input.reconciled_at ?? null,
+      bank_statement_id: input.bank_statement_id ?? null,
+      bank_account_id: input.bank_account_id ?? null,
+      scheduled_item_id: input.scheduled_item_id ?? null,
+      bank_name: input.bank_name ?? null,
+      external_id: input.external_id ?? null,
+    }));
+    const { data, error } = await client.from('transactions').insert(rows).select('*');
+    if (error) throw translateError(error, 'Erro ao importar lançamentos do extrato.');
+    return (data ?? []).map((r) => mapTransactionRecord(r as Record<string, unknown>));
   },
 
   async updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction> {
@@ -518,11 +663,35 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar lançamento.');
-    return {
-      ...data,
-      amount: Number(data.amount),
-      receipt_path: data.receipt_path ? String(data.receipt_path) : null,
-    };
+    return mapTransactionRecord(data as Record<string, unknown>);
+  },
+
+  async markTransactionsReconciled(
+    updates: Array<{
+      id: string;
+      bankStatementId: string;
+      bankAccountId?: string | null;
+      bankName: string;
+      externalId?: string | null;
+    }>
+  ): Promise<void> {
+    if (updates.length === 0) return;
+    const client = requireClient();
+    const nowIso = new Date().toISOString();
+    await Promise.all(
+      updates.map(async (u) => {
+        const payload: Record<string, unknown> = {
+          reconciled: true,
+          reconciled_at: nowIso,
+          bank_statement_id: u.bankStatementId,
+          bank_name: u.bankName,
+        };
+        if (u.bankAccountId !== undefined) payload.bank_account_id = u.bankAccountId;
+        if (u.externalId) payload.external_id = u.externalId;
+        const { error } = await client.from('transactions').update(payload).eq('id', u.id);
+        if (error) throw translateError(error, 'Erro ao conciliar lançamento existente.');
+      })
+    );
   },
 
   async deleteTransaction(transactionId: string): Promise<void> {
@@ -603,6 +772,171 @@ export const supabaseService: DataService = {
 
   clearReceiptUrlCache(): void {
     receiptUrlCache.clear();
+  },
+
+  async getBankAccounts(userId: string, groupId: string | null): Promise<BankAccount[]> {
+    const client = requireClient();
+    let query = client.from('bank_accounts').select('*').order('created_at', { ascending: true });
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+    const { data, error } = await query;
+    if (error) throw translateError(error, 'Erro ao carregar contas e cartões.');
+    return (data ?? []).map((r) => mapBankAccountRow(r as Record<string, unknown>));
+  },
+
+  async createBankAccount(userId: string, input: BankAccountInput): Promise<BankAccount> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('bank_accounts')
+      .insert({
+        user_id: userId,
+        group_id: input.group_id,
+        bank_name: input.bank_name.trim(),
+        account_type: input.account_type,
+        account_number: input.account_number.trim(),
+        branch: (input.branch ?? '').trim(),
+        nickname: (input.nickname ?? '').trim(),
+        current_balance: Number(input.current_balance ?? 0),
+        credit_limit: Number(input.credit_limit ?? 0),
+        closing_day: input.closing_day ?? null,
+        due_day: input.due_day ?? null,
+      })
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao cadastrar conta ou cartão.');
+    return mapBankAccountRow(data as Record<string, unknown>);
+  },
+
+  async updateBankAccount(accountId: string, updates: Partial<BankAccountInput>): Promise<BankAccount> {
+    const client = requireClient();
+    const payload = { ...updates };
+    if (payload.bank_name !== undefined) payload.bank_name = payload.bank_name.trim();
+    if (payload.account_number !== undefined) payload.account_number = payload.account_number.trim();
+    if (payload.branch !== undefined) payload.branch = payload.branch.trim();
+    if (payload.nickname !== undefined) payload.nickname = payload.nickname.trim();
+    const { data, error } = await client
+      .from('bank_accounts')
+      .update(payload)
+      .eq('id', accountId)
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao atualizar conta ou cartão.');
+    return mapBankAccountRow(data as Record<string, unknown>);
+  },
+
+  async deleteBankAccount(accountId: string): Promise<void> {
+    const client = requireClient();
+    const { error } = await client.from('bank_accounts').delete().eq('id', accountId);
+    if (error) throw translateError(error, 'Erro ao excluir conta ou cartão.');
+  },
+
+  async getBankStatements(userId: string, groupId: string | null): Promise<BankStatement[]> {
+    const client = requireClient();
+    let query = client.from('bank_statements').select('*').order('created_at', { ascending: false }).limit(30);
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+    const { data, error } = await query;
+    if (error) throw translateError(error, 'Erro ao carregar extratos importados.');
+    return (data ?? []).map((r) => mapBankStatementRow(r as Record<string, unknown>));
+  },
+
+  async createBankStatement(userId: string, input: BankStatementInput): Promise<BankStatement> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('bank_statements')
+      .insert({
+        user_id: userId,
+        group_id: input.group_id,
+        bank_account_id: input.bank_account_id ?? null,
+        bank_name: input.bank_name,
+        account_type: input.account_type,
+        account_number: input.account_number,
+        file_name: input.file_name,
+        file_format: input.file_format,
+        period_start: input.period_start,
+        period_end: input.period_end,
+        opening_balance: input.opening_balance,
+        closing_balance: input.closing_balance,
+        total_income: input.total_income,
+        total_expense: input.total_expense,
+        imported_count: input.imported_count,
+        reconciled_count: input.reconciled_count,
+      })
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao registrar extrato importado.');
+    return mapBankStatementRow(data as Record<string, unknown>);
+  },
+
+  async getScheduledItems(userId: string, groupId: string | null): Promise<ScheduledItem[]> {
+    const client = requireClient();
+    let query = client
+      .from('scheduled_items')
+      .select('*')
+      .order('status', { ascending: true })
+      .order('next_due_date', { ascending: true });
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+    const { data, error } = await query;
+    if (error) throw translateError(error, 'Erro ao carregar financiamentos e programações.');
+    return (data ?? []).map((r) => mapScheduledItemRow(r as Record<string, unknown>));
+  },
+
+  async createScheduledItem(userId: string, input: ScheduledItemInput): Promise<ScheduledItem> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('scheduled_items')
+      .insert({
+        user_id: userId,
+        group_id: input.group_id,
+        bank_account_id: input.bank_account_id,
+        category_id: input.category_id,
+        kind: input.kind,
+        type: input.type,
+        title: input.title.trim(),
+        amount: Number(input.amount),
+        total_installments: input.total_installments,
+        paid_installments: Number(input.paid_installments ?? 0),
+        due_day: input.due_day,
+        next_due_date: input.next_due_date,
+        last_paid_date: input.last_paid_date ?? null,
+        status: input.status ?? 'active',
+        notes: (input.notes ?? '').trim(),
+      })
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao salvar programação.');
+    return mapScheduledItemRow(data as Record<string, unknown>);
+  },
+
+  async updateScheduledItem(itemId: string, updates: Partial<ScheduledItemInput>): Promise<ScheduledItem> {
+    const client = requireClient();
+    const payload = { ...updates };
+    if (payload.title !== undefined) payload.title = payload.title.trim();
+    if (payload.notes !== undefined) payload.notes = payload.notes.trim();
+    const { data, error } = await client
+      .from('scheduled_items')
+      .update(payload)
+      .eq('id', itemId)
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao atualizar programação.');
+    return mapScheduledItemRow(data as Record<string, unknown>);
+  },
+
+  async deleteScheduledItem(itemId: string): Promise<void> {
+    const client = requireClient();
+    const { error } = await client.from('scheduled_items').delete().eq('id', itemId);
+    if (error) throw translateError(error, 'Erro ao remover programação.');
   },
 
   async getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]> {
