@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { getCurrentMonthPeriod, shiftMonthPeriod } from '../lib/format';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { formatMonthYear, getCurrentMonthPeriod, shiftMonthPeriod } from '../lib/format';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { AuthUser, DataService } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
@@ -143,6 +143,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const lastLoadedUserIdRef = useRef<string | null>(null);
 
   const service: DataService = useMemo(
     () => (mode === 'supabase' && isSupabaseConfigured ? supabaseService : demoService),
@@ -195,6 +196,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const loadUserBase = useCallback(
     async (authUser: AuthUser | null) => {
+      lastLoadedUserIdRef.current = authUser?.id ?? null;
       if (!authUser) {
         setProfile(null);
         setGroups([]);
@@ -281,6 +283,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = service.onAuthStateChange((nextUser) => {
       if (!active) return;
+      if (nextUser?.id && nextUser.id === lastLoadedUserIdRef.current) {
+        return;
+      }
       setUser(nextUser);
       loadUserBase(nextUser).catch((err) => {
         const msg = err instanceof Error ? err.message : 'Erro ao carregar perfil.';
@@ -562,24 +567,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           group_id: alsoShareGroupId,
         });
       }
-      await refreshWorkspaceData();
-      showToast(
-        alsoShareGroupId
-          ? 'Lançamento salvo no Individual e compartilhado no grupo!'
-          : 'Lançamento registrado com sucesso!'
-      );
+
+      const [yearStr, monthStr] = input.transaction_date.slice(0, 10).split('-');
+      const txYear = Number(yearStr);
+      const txMonth = Number(monthStr);
+      const movedMonth =
+        Number.isFinite(txYear) &&
+        Number.isFinite(txMonth) &&
+        (txYear !== period.year || txMonth !== period.month);
+
+      const currentGroupId = workspace.type === 'group' ? workspace.group.id : null;
+      const movedWorkspace = input.group_id !== currentGroupId;
+
+      if (movedMonth) {
+        setPeriod({ year: txYear, month: txMonth });
+      }
+      if (movedWorkspace) {
+        if (input.group_id) {
+          setWorkspaceToGroup(input.group_id);
+        } else {
+          setWorkspaceToPersonal();
+        }
+      }
+      if (!movedMonth && !movedWorkspace) {
+        await refreshWorkspaceData();
+      }
+
+      if (movedMonth) {
+        const monthLabel = formatMonthYear(txYear, txMonth);
+        showToast(
+          alsoShareGroupId
+            ? `Lançamento salvo em ${monthLabel} (Individual e grupo)!`
+            : `Lançamento salvo em ${monthLabel}!`
+        );
+      } else {
+        showToast(
+          alsoShareGroupId
+            ? 'Lançamento salvo no Individual e compartilhado no grupo!'
+            : 'Lançamento registrado com sucesso!'
+        );
+      }
       return created;
     },
-    [user, service, refreshWorkspaceData, showToast]
+    [
+      user,
+      service,
+      period,
+      workspace,
+      setWorkspaceToGroup,
+      setWorkspaceToPersonal,
+      refreshWorkspaceData,
+      showToast,
+    ]
   );
 
   const editTransaction = useCallback(
     async (transactionId: string, updates: Partial<TransactionInput>) => {
       await service.updateTransaction(transactionId, updates);
+      if (updates.transaction_date) {
+        const [yearStr, monthStr] = updates.transaction_date.slice(0, 10).split('-');
+        const txYear = Number(yearStr);
+        const txMonth = Number(monthStr);
+        const movedMonth =
+          Number.isFinite(txYear) &&
+          Number.isFinite(txMonth) &&
+          (txYear !== period.year || txMonth !== period.month);
+        if (movedMonth) {
+          setPeriod({ year: txYear, month: txMonth });
+          showToast(`Lançamento atualizado e movido para ${formatMonthYear(txYear, txMonth)}!`);
+          return;
+        }
+      }
       await refreshWorkspaceData();
       showToast('Lançamento atualizado!');
     },
-    [service, refreshWorkspaceData, showToast]
+    [service, period, refreshWorkspaceData, showToast]
   );
 
   const removeTransaction = useCallback(

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Camera, ImagePlus, Loader2, Lock, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getTodayISO, parseCurrencyInput } from '../lib/format';
+import { formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format';
 import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
 import type { TransactionType, TransactionWithRelations } from '../types/database';
 import { CategoryIcon } from './CategoryIcon';
@@ -24,6 +24,7 @@ export function QuickTransactionModal({
   const {
     mode,
     workspace,
+    period,
     groups,
     categories,
     user,
@@ -51,6 +52,7 @@ export function QuickTransactionModal({
   const [scanResult, setScanResult] = useState<ReceiptScanResult | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const prevOpenKeyRef = useRef<string | null>(null);
 
   const isEditing = Boolean(editingTransaction);
   const canModify =
@@ -60,7 +62,16 @@ export function QuickTransactionModal({
     (editingTransaction.group_id !== null && isGroupAdmin);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      prevOpenKeyRef.current = null;
+      return;
+    }
+
+    const openKey = editingTransaction ? `edit:${editingTransaction.id}` : 'create';
+    if (prevOpenKeyRef.current === openKey) {
+      return;
+    }
+    prevOpenKeyRef.current = openKey;
 
     if (editingTransaction) {
       setDestination(editingTransaction.group_id ? 'group' : 'personal');
@@ -157,6 +168,16 @@ export function QuickTransactionModal({
     () => categories.filter((c) => c.type === type),
     [categories, type]
   );
+
+  const differentMonthLabel = useMemo(() => {
+    const [yearStr, monthStr] = date.slice(0, 10).split('-');
+    const y = Number(yearStr);
+    const m = Number(monthStr);
+    if (Number.isFinite(y) && Number.isFinite(m) && (y !== period.year || m !== period.month)) {
+      return formatMonthYear(y, m);
+    }
+    return null;
+  }, [date, period.year, period.month]);
 
   // Auto-select first category of matching type if current isn't valid
   useEffect(() => {
@@ -519,6 +540,12 @@ export function QuickTransactionModal({
               />
             </div>
           </div>
+
+          {differentMonthLabel && (
+            <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 text-[11px] font-medium text-sky-900">
+              A data selecionada pertence a <strong>{differentMonthLabel}</strong>. Ao confirmar, o app abrirá esse mês para exibir o lançamento.
+            </div>
+          )}
 
           {/* 5. Category Icon Grid */}
           <div className="space-y-1.5">

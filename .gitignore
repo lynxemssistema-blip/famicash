@@ -1,6 +1,7 @@
 node_modules
 dist
 hostinger-upload
+famicash-hostinger.zip
 public/api/config.php
 .agents
 .claude

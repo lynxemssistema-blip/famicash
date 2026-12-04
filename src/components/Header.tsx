@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, LogOut, Sparkles, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMonthYear } from '../lib/format';
 
@@ -7,7 +7,7 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenSwitcher }: HeaderProps) {
-  const { workspace, period, changeMonth, mode, profile, isSuperAdmin } = useApp();
+  const { workspace, period, changeMonth, mode, profile, isSuperAdmin, signOut } = useApp();
 
   const isPersonal = workspace.type === 'personal';
 
@@ -32,7 +32,7 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1">
-                <span className="text-sm font-bold text-slate-900 truncate max-w-[175px]">
+                <span className="text-sm font-bold text-slate-900 truncate max-w-[145px]">
                   {isPersonal ? 'Minha Conta' : `Grupo: ${workspace.group.name}`}
                 </span>
                 <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
@@ -47,7 +47,7 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </div>
           </button>
 
-          {/* Super Admin, Demo badge or user first name */}
+          {/* Super Admin, Demo badge or user first name + Logoff */}
           <div className="flex items-center gap-1.5 shrink-0">
             {isSuperAdmin && (
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
@@ -62,11 +62,21 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
               </span>
             ) : (
               !isSuperAdmin && (
-                <span className="text-xs font-medium text-slate-500 max-w-[90px] truncate">
+                <span className="hidden sm:inline text-xs font-medium text-slate-500 max-w-[90px] truncate">
                   {profile?.full_name?.split(' ')[0]}
                 </span>
               )
             )}
+            <button
+              type="button"
+              onClick={signOut}
+              title="Sair da conta"
+              aria-label="Sair da conta"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-[11px] font-semibold transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sair</span>
+            </button>
           </div>
         </div>
 
