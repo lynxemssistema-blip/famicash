@@ -12,6 +12,7 @@ import { GroupActionModal } from './components/GroupActionModal';
 import { Header } from './components/Header';
 import { LedgerView } from './components/LedgerView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
+import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { Toast } from './components/Toast';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
@@ -26,6 +27,7 @@ function AppShell() {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionWithRelations | null>(null);
   const [pendingReceiptFile, setPendingReceiptFile] = useState<File | null>(null);
+  const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionWithRelations | null>(null);
 
   const [goalFormOpen, setGoalFormOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<GoalWithContributions | null>(null);
@@ -97,10 +99,13 @@ function AppShell() {
             onOpenQuickAdd={openNewTx}
             onScanReceiptFile={openScanReceipt}
             onEditTransaction={openEditTx}
+            onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
           />
         )}
-        {activeTab === 'ledger' && <LedgerView onEditTransaction={openEditTx} />}
+        {activeTab === 'ledger' && (
+          <LedgerView onEditTransaction={openEditTx} onViewReceipt={setViewingReceiptTx} />
+        )}
         {activeTab === 'goals' && (
           <GoalsView
             onNewGoal={openNewGoal}
@@ -150,6 +155,11 @@ function AppShell() {
       <ContributeModal
         goal={contributeGoal}
         onClose={() => setContributeGoal(null)}
+      />
+
+      <ReceiptViewerModal
+        transaction={viewingReceiptTx}
+        onClose={() => setViewingReceiptTx(null)}
       />
 
       <Toast />

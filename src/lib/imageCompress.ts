@@ -71,3 +71,21 @@ export async function compressReceiptImage(
     loaded.cleanup();
   }
 }
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    throw new Error('Imagem inválida para envio.');
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /^data:([^;]+);base64/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}

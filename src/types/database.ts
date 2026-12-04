@@ -72,6 +72,7 @@ export interface Transaction {
   amount: number;
   description: string;
   transaction_date: string; // YYYY-MM-DD
+  receipt_path?: string | null;
   created_at: string;
 }
 
@@ -119,6 +120,7 @@ export interface TransactionInput {
   amount: number;
   description: string;
   transaction_date: string;
+  receipt_path?: string | null;
 }
 
 export interface GoalInput {

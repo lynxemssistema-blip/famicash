@@ -2,7 +2,22 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+
+$configPath = __DIR__ . '/config.php';
+/** @var array<string, mixed> $config */
+$config = file_exists($configPath) ? (require $configPath) : [];
+$appUrl = rtrim((string) ($config['APP_URL'] ?? 'https://famicash.lynxems.com.br'), '/');
+
+$allowedOrigins = array_values(array_filter([
+    $appUrl,
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+]));
+$origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $origin);
+    header('Vary: Origin');
+}
 header('Access-Control-Allow-Headers: Content-Type');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 
@@ -18,15 +33,44 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$configPath = __DIR__ . '/config.php';
 if (!file_exists($configPath)) {
     http_response_code(500);
     echo json_encode(['error' => 'Arquivo api/config.php não configurado no servidor.']);
     exit;
 }
 
-/** @var array<string, mixed> $config */
-$config = require $configPath;
+function checkRateLimit(string $bucketKey, int $maxHits, int $windowSeconds): bool
+{
+    $dir = rtrim(sys_get_temp_dir(), '/\\');
+    $path = $dir . DIRECTORY_SEPARATOR . 'famicash_rl_' . sha1($bucketKey) . '.json';
+    $now = time();
+    $fp = @fopen($path, 'c+');
+    if (!$fp) {
+        return true;
+    }
+    $allowed = true;
+    if (flock($fp, LOCK_EX)) {
+        rewind($fp);
+        $raw = stream_get_contents($fp);
+        $hits = json_decode($raw ?: '[]', true);
+        if (!is_array($hits)) {
+            $hits = [];
+        }
+        $cutoff = $now - $windowSeconds;
+        $hits = array_values(array_filter($hits, static fn($t) => is_int($t) && $t > $cutoff));
+        if (count($hits) >= $maxHits) {
+            $allowed = false;
+        } else {
+            $hits[] = $now;
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($hits));
+        }
+        flock($fp, LOCK_UN);
+    }
+    fclose($fp);
+    return $allowed;
+}
 
 $rawBody = file_get_contents('php://input');
 $data = json_decode($rawBody ?: '{}', true);
@@ -35,6 +79,16 @@ $email = is_array($data) && isset($data['email']) ? strtolower(trim((string) $da
 if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
     http_response_code(400);
     echo json_encode(['error' => 'Informe um e-mail válido.']);
+    exit;
+}
+
+$clientIp = trim((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+if (
+    !checkRateLimit('recover_email:' . $email, 3, 900) ||
+    !checkRateLimit('recover_ip:' . $clientIp, 10, 900)
+) {
+    http_response_code(429);
+    echo json_encode(['error' => 'Muitas solicitações seguidas. Aguarde alguns minutos e tente novamente.']);
     exit;
 }
 
@@ -195,15 +249,24 @@ try {
         throw new RuntimeException('Credenciais do projeto não configuradas em config.php.');
     }
 
-    $lookupUrl = $supabaseUrl . '/rest/v1/profiles?email=ilike.' . rawurlencode($email) . '&select=id,email,full_name&limit=1';
+    $escapedEmail = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $email);
+    $lookupUrl = $supabaseUrl . '/rest/v1/profiles?email=ilike.' . rawurlencode($escapedEmail) . '&select=id,email,full_name&limit=5';
     $lookup = supabaseRequest('GET', $lookupUrl, $secretKey);
 
     if ($lookup['status'] >= 400) {
         throw new RuntimeException('Erro ao consultar cadastro do usuário.');
     }
 
-    $profiles = is_array($lookup['body']) ? $lookup['body'] : [];
-    if (count($profiles) === 0) {
+    $candidates = is_array($lookup['body']) ? $lookup['body'] : [];
+    $profile = null;
+    foreach ($candidates as $cand) {
+        if (is_array($cand) && strtolower(trim((string) ($cand['email'] ?? ''))) === $email) {
+            $profile = $cand;
+            break;
+        }
+    }
+
+    if ($profile === null) {
         http_response_code(200);
         echo json_encode([
             'ok' => true,
@@ -211,8 +274,6 @@ try {
         ]);
         exit;
     }
-
-    $profile = $profiles[0];
     $userId = (string) $profile['id'];
     $displayName = trim((string) ($profile['full_name'] ?? '')) ?: explode('@', $email)[0];
     $tempPassword = generateTempPassword();
@@ -301,6 +362,7 @@ HTML;
         'message' => 'Enviamos uma senha temporária para o seu e-mail. Use-a para entrar e cadastrar sua nova senha.',
     ]);
 } catch (Throwable $e) {
+    error_log('FamiCash recover-password error: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['error' => $e->getMessage()]);
+    echo json_encode(['error' => 'Não foi possível concluir a recuperação de senha no momento. Tente novamente em instantes.']);
 }

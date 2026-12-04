@@ -72,6 +72,10 @@ export interface DataService {
   createTransaction(userId: string, input: TransactionInput): Promise<Transaction>;
   updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction>;
   deleteTransaction(transactionId: string): Promise<void>;
+  uploadTransactionReceipt(userId: string, groupId: string | null, imageDataUrl: string): Promise<string>;
+  getTransactionReceiptUrl(receiptPath: string): Promise<string | null>;
+  deleteTransactionReceipt(receiptPath: string): Promise<void>;
+  clearReceiptUrlCache?(): void;
 
   // Goals
   getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]>;

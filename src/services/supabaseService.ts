@@ -1,4 +1,8 @@
+import { dataUrlToBlob } from '../lib/imageCompress';
 import { supabase } from '../lib/supabase';
+
+const receiptUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const RECEIPT_CACHE_TTL_MS = 50 * 60 * 1000;
 import type {
   AuditLog,
   Category,
@@ -470,6 +474,7 @@ export const supabaseService: DataService = {
       amount: Number(row.amount),
       description: String(row.description),
       transaction_date: String(row.transaction_date),
+      receipt_path: row.receipt_path ? String(row.receipt_path) : null,
       created_at: String(row.created_at),
       author: (row.author as Profile | null) ?? null,
       category: (row.category as Category | null) ?? null,
@@ -488,11 +493,16 @@ export const supabaseService: DataService = {
         amount: input.amount,
         description: input.description.trim(),
         transaction_date: input.transaction_date,
+        receipt_path: input.receipt_path ?? null,
       })
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao salvar lançamento.');
-    return { ...data, amount: Number(data.amount) };
+    return {
+      ...data,
+      amount: Number(data.amount),
+      receipt_path: data.receipt_path ? String(data.receipt_path) : null,
+    };
   },
 
   async updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction> {
@@ -508,13 +518,91 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar lançamento.');
-    return { ...data, amount: Number(data.amount) };
+    return {
+      ...data,
+      amount: Number(data.amount),
+      receipt_path: data.receipt_path ? String(data.receipt_path) : null,
+    };
   },
 
   async deleteTransaction(transactionId: string): Promise<void> {
     const client = requireClient();
-    const { error } = await client.from('transactions').delete().eq('id', transactionId);
+    const { data, error } = await client
+      .from('transactions')
+      .delete()
+      .eq('id', transactionId)
+      .select('receipt_path')
+      .maybeSingle();
     if (error) throw translateError(error, 'Erro ao excluir lançamento.');
+    if (data?.receipt_path) {
+      await this.deleteTransactionReceipt(String(data.receipt_path)).catch(() => undefined);
+    }
+  },
+
+  async uploadTransactionReceipt(
+    userId: string,
+    groupId: string | null,
+    imageDataUrl: string
+  ): Promise<string> {
+    const client = requireClient();
+    const blob = dataUrlToBlob(imageDataUrl);
+    const fileId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const path = groupId
+      ? `group/${groupId}/${userId}/${fileId}.jpg`
+      : `personal/${userId}/${fileId}.jpg`;
+
+    const { error } = await client.storage.from('receipts').upload(path, blob, {
+      contentType: 'image/jpeg',
+      cacheControl: '31536000',
+      upsert: false,
+    });
+    if (error) throw translateError(error, 'Não foi possível salvar a foto do comprovante.');
+    return path;
+  },
+
+  async getTransactionReceiptUrl(receiptPath: string): Promise<string | null> {
+    if (!receiptPath) return null;
+    if (
+      receiptPath.startsWith('data:') ||
+      receiptPath.startsWith('http://') ||
+      receiptPath.startsWith('https://')
+    ) {
+      return receiptPath;
+    }
+    const cached = receiptUrlCache.get(receiptPath);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.url;
+    }
+    const client = requireClient();
+    const { data, error } = await client.storage.from('receipts').createSignedUrl(receiptPath, 3600);
+    if (error || !data?.signedUrl) {
+      throw translateError(
+        error ?? new Error('Erro ao abrir foto.'),
+        'Não foi possível carregar a foto do comprovante.'
+      );
+    }
+    receiptUrlCache.set(receiptPath, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + RECEIPT_CACHE_TTL_MS,
+    });
+    return data.signedUrl;
+  },
+
+  async deleteTransactionReceipt(receiptPath: string): Promise<void> {
+    if (!receiptPath || receiptPath.startsWith('data:') || receiptPath.startsWith('http')) {
+      return;
+    }
+    receiptUrlCache.delete(receiptPath);
+    const client = requireClient();
+    const { error } = await client.storage.from('receipts').remove([receiptPath]);
+    if (error) throw translateError(error, 'Erro ao remover imagem do comprovante.');
+  },
+
+  clearReceiptUrlCache(): void {
+    receiptUrlCache.clear();
   },
 
   async getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]> {

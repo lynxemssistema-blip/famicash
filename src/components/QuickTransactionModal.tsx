@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Camera, ImagePlus, Loader2, Lock, Share2, Sparkles, Trash2, Users, X } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import {
+  Camera,
+  Download,
+  ImagePlus,
+  Loader2,
+  Lock,
+  Maximize2,
+  Paperclip,
+  Share2,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { useApp, type ReceiptEditAction } from '../context/AppContext';
 import { formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format';
+import { compressReceiptImage } from '../lib/imageCompress';
 import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
 import type { TransactionType, TransactionWithRelations } from '../types/database';
 import { CategoryIcon } from './CategoryIcon';
+import { ReceiptViewerModal } from './ReceiptViewerModal';
 
 interface QuickTransactionModalProps {
   open: boolean;
@@ -33,6 +48,7 @@ export function QuickTransactionModal({
     addTransaction,
     editTransaction,
     removeTransaction,
+    getReceiptUrl,
     showToast,
   } = useApp();
 
@@ -50,6 +66,11 @@ export function QuickTransactionModal({
   const [scanning, setScanning] = useState(false);
   const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
   const [scanResult, setScanResult] = useState<ReceiptScanResult | null>(null);
+  const [pendingReceiptDataUrl, setPendingReceiptDataUrl] = useState<string | null>(null);
+  const [existingReceiptUrl, setExistingReceiptUrl] = useState<string | null>(null);
+  const [loadingExistingReceipt, setLoadingExistingReceipt] = useState(false);
+  const [removeExistingReceipt, setRemoveExistingReceipt] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const prevOpenKeyRef = useRef<string | null>(null);
@@ -99,24 +120,61 @@ export function QuickTransactionModal({
     setScanning(false);
     setScanPreviewUrl(null);
     setScanResult(null);
+    setPendingReceiptDataUrl(null);
+    setExistingReceiptUrl(null);
+    setLoadingExistingReceipt(false);
+    setRemoveExistingReceipt(false);
+    setLightboxOpen(false);
   }, [open, editingTransaction, workspace, groups]);
+
+  useEffect(() => {
+    if (!open || !editingTransaction?.receipt_path || removeExistingReceipt || pendingReceiptDataUrl) {
+      return;
+    }
+    let active = true;
+    setLoadingExistingReceipt(true);
+    getReceiptUrl(editingTransaction.receipt_path)
+      .then((url) => {
+        if (active) setExistingReceiptUrl(url);
+      })
+      .catch(() => {
+        if (active) setExistingReceiptUrl(null);
+      })
+      .finally(() => {
+        if (active) setLoadingExistingReceipt(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    open,
+    editingTransaction?.receipt_path,
+    removeExistingReceipt,
+    pendingReceiptDataUrl,
+    getReceiptUrl,
+  ]);
 
   const handleScanFile = useCallback(
     async (file: File) => {
       setScanning(true);
       setScanResult(null);
       try {
-        const { result, previewDataUrl } = await scanReceipt({
+        const compressed = await compressReceiptImage(file);
+        setPendingReceiptDataUrl(compressed.previewDataUrl);
+        setScanPreviewUrl(compressed.previewDataUrl);
+        setRemoveExistingReceipt(false);
+
+        const { result } = await scanReceipt({
           file,
+          compressed,
           categories,
           mode,
         });
-        setScanPreviewUrl(previewDataUrl);
         setScanResult(result);
 
         if (!result.is_receipt) {
           showToast(
-            'A foto não parece ser um cupom ou comprovante. Preencha manualmente ou tente outra foto.',
+            'A foto foi anexada ao lançamento, mas não parece ser um cupom. Preencha os valores manualmente se desejar.',
             'info'
           );
           return;
@@ -135,10 +193,10 @@ export function QuickTransactionModal({
         if (result.transaction_date) {
           setDate(result.transaction_date);
         }
-        showToast('Notinha lida pela IA! Confira os dados e confirme.', 'success');
+        showToast('Notinha lida pela IA e foto anexada! Confira os dados e confirme.', 'success');
       } catch (err) {
         showToast(
-          err instanceof Error ? err.message : 'Não foi possível ler a foto da notinha.',
+          err instanceof Error ? err.message : 'Não foi possível ler os dados da notinha.',
           'error'
         );
       } finally {
@@ -146,6 +204,27 @@ export function QuickTransactionModal({
       }
     },
     [categories, mode, showToast]
+  );
+
+  const handleAttachOnlyFile = useCallback(
+    async (file: File) => {
+      setScanning(true);
+      try {
+        const compressed = await compressReceiptImage(file);
+        setPendingReceiptDataUrl(compressed.previewDataUrl);
+        setScanPreviewUrl(compressed.previewDataUrl);
+        setRemoveExistingReceipt(false);
+        showToast('Nova foto anexada! Clique em "Salvar Alterações" para gravar no banco.', 'info');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Não foi possível preparar a foto selecionada.',
+          'error'
+        );
+      } finally {
+        setScanning(false);
+      }
+    },
+    [showToast]
   );
 
   useEffect(() => {
@@ -160,7 +239,11 @@ export function QuickTransactionModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (file) {
-      handleScanFile(file);
+      if (isEditing) {
+        handleAttachOnlyFile(file);
+      } else {
+        handleScanFile(file);
+      }
     }
   }
 
@@ -222,11 +305,25 @@ export function QuickTransactionModal({
       };
 
       if (editingTransaction) {
-        await editTransaction(editingTransaction.id, payload);
+        let receiptChange: ReceiptEditAction | undefined;
+        if (pendingReceiptDataUrl) {
+          receiptChange = {
+            action: 'replace',
+            dataUrl: pendingReceiptDataUrl,
+            groupId: targetGroupId,
+            oldReceiptPath: editingTransaction.receipt_path,
+          };
+        } else if (removeExistingReceipt && editingTransaction.receipt_path) {
+          receiptChange = {
+            action: 'remove',
+            oldReceiptPath: editingTransaction.receipt_path,
+          };
+        }
+        await editTransaction(editingTransaction.id, payload, receiptChange);
       } else {
         const mirrorGroupId =
           destination === 'personal' && alsoShare && shareGroupId ? shareGroupId : null;
-        await addTransaction(payload, mirrorGroupId);
+        await addTransaction(payload, mirrorGroupId, pendingReceiptDataUrl);
       }
       onClose();
     } catch (err) {
@@ -272,25 +369,26 @@ export function QuickTransactionModal({
           </div>
         )}
 
-        {/* AI Receipt Scanner Bar (only when creating) */}
+        {/* Hidden Camera & Gallery inputs shared between create & edit modes */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={onFileInputChange}
+          className="hidden"
+        />
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          onChange={onFileInputChange}
+          className="hidden"
+        />
+
+        {/* AI Receipt Scanner Bar (when creating) */}
         {!isEditing && (
           <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50 to-teal-50/70 p-3 space-y-2.5">
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={onFileInputChange}
-              className="hidden"
-            />
-            <input
-              ref={galleryInputRef}
-              type="file"
-              accept="image/*"
-              onChange={onFileInputChange}
-              className="hidden"
-            />
-
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -302,10 +400,10 @@ export function QuickTransactionModal({
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-emerald-950 truncate">
-                    {scanning ? 'Agente IA lendo notinha...' : 'Ler notinha com IA'}
+                    {scanning ? 'Agente IA lendo comprovante...' : 'Foto + Leitura com IA'}
                   </p>
                   <p className="text-[10px] text-emerald-800/80 truncate">
-                    Preenche valor, data, local e categoria automaticamente
+                    Lê entrada/saída e salva a foto junto no banco de dados
                   </p>
                 </div>
               </div>
@@ -332,54 +430,199 @@ export function QuickTransactionModal({
               </div>
             </div>
 
-            {scanResult && (
+            {(pendingReceiptDataUrl || scanResult) && (
               <div className="bg-white rounded-xl border border-emerald-200/80 p-2.5 flex items-start gap-2.5">
-                {scanPreviewUrl && (
-                  <img
-                    src={scanPreviewUrl}
-                    alt="Prévia da notinha"
-                    className="w-11 h-14 object-cover rounded-lg border border-slate-200 shrink-0"
-                  />
+                {(pendingReceiptDataUrl || scanPreviewUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    title="Ampliar foto"
+                    className="relative group shrink-0"
+                  >
+                    <img
+                      src={pendingReceiptDataUrl || scanPreviewUrl || ''}
+                      alt="Prévia do comprovante"
+                      className="w-12 h-16 object-cover rounded-lg border border-slate-200"
+                    />
+                    <span className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 rounded-lg flex items-center justify-center text-white transition-opacity">
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        !scanResult.is_receipt || scanResult.confidence === 'low'
-                          ? 'bg-rose-100 text-rose-700'
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    {scanResult ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          !scanResult.is_receipt || scanResult.confidence === 'low'
+                            ? 'bg-rose-100 text-rose-700'
+                            : scanResult.confidence === 'high'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {!scanResult.is_receipt
+                          ? 'Não parece um cupom'
                           : scanResult.confidence === 'high'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {!scanResult.is_receipt
-                        ? 'Não parece um cupom'
-                        : scanResult.confidence === 'high'
-                        ? 'Alta confiança'
-                        : scanResult.confidence === 'medium'
-                        ? 'Confira os dados'
-                        : 'Baixa confiança — revise'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="text-[10px] font-bold text-emerald-700 hover:underline"
-                    >
-                      Nova foto
-                    </button>
+                          ? 'Alta confiança'
+                          : scanResult.confidence === 'medium'
+                          ? 'Confira os dados'
+                          : 'Baixa confiança — revise'}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        Foto anexada
+                      </span>
+                    )}
+                    <div className="flex items-center gap-2">
+                      {pendingReceiptDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxOpen(true)}
+                          className="text-[10px] font-bold text-slate-600 hover:underline inline-flex items-center gap-0.5"
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                          <span>Ampliar</span>
+                        </button>
+                      )}
+                      {pendingReceiptDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingReceiptDataUrl(null);
+                            setScanPreviewUrl(null);
+                            setScanResult(null);
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline"
+                        >
+                          Remover foto
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {scanResult.items_summary && (
+                  {pendingReceiptDataUrl && (
+                    <p className="text-[10px] font-semibold text-emerald-700">
+                      Foto anexada — será salva com este lançamento
+                    </p>
+                  )}
+                  {scanResult?.items_summary && (
                     <p className="text-[11px] text-slate-600 leading-snug">
                       {scanResult.items_summary}
                     </p>
                   )}
-                  {scanResult.warning && (
+                  {scanResult?.warning && (
                     <p className="text-[11px] text-amber-700 font-medium leading-snug">
                       {scanResult.warning}
                     </p>
                   )}
                 </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Saved Receipt Card (when viewing / editing an existing transaction) */}
+        {isEditing && (
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <Paperclip className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Comprovante / Foto da Movimentação</span>
+              </span>
+              {canModify && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={scanning}
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>{pendingReceiptDataUrl || (editingTransaction?.receipt_path && !removeExistingReceipt) ? 'Trocar' : 'Foto'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={scanning}
+                    onClick={() => galleryInputRef.current?.click()}
+                    aria-label="Escolher foto da galeria"
+                    className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {loadingExistingReceipt ? (
+              <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                <span>Carregando foto salva...</span>
+              </div>
+            ) : pendingReceiptDataUrl || (existingReceiptUrl && !removeExistingReceipt) ? (
+              <div className="flex items-center gap-3 bg-white rounded-xl border border-slate-200 p-2.5">
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  className="relative group shrink-0"
+                  title="Abrir comprovante em tela cheia"
+                >
+                  <img
+                    src={pendingReceiptDataUrl || existingReceiptUrl || ''}
+                    alt="Comprovante anexado"
+                    className="w-14 h-16 object-cover rounded-lg border border-slate-200"
+                  />
+                  <span className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 rounded-lg flex items-center justify-center text-white transition-opacity">
+                    <Maximize2 className="w-4 h-4" />
+                  </span>
+                </button>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    {pendingReceiptDataUrl
+                      ? 'Nova foto pronta para salvar'
+                      : 'Foto salva e vinculada a este lançamento'}
+                  </p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      <span>Ampliar</span>
+                    </button>
+                    <a
+                      href={pendingReceiptDataUrl || existingReceiptUrl || '#'}
+                      download={`comprovante-${date || 'famicash'}.jpg`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Baixar</span>
+                    </a>
+                    {canModify && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingReceiptDataUrl(null);
+                          setRemoveExistingReceipt(true);
+                        }}
+                        className="px-2 py-1 rounded-lg text-rose-600 hover:bg-rose-50 text-[11px] font-semibold"
+                      >
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                {removeExistingReceipt
+                  ? 'A foto atual será removida ao salvar alterações.'
+                  : canModify
+                  ? 'Nenhuma foto anexada. Use Foto ou Galeria para vincular um comprovante.'
+                  : 'Nenhuma foto anexada neste lançamento.'}
+              </p>
             )}
           </div>
         )}
@@ -604,6 +847,15 @@ export function QuickTransactionModal({
           )}
         </form>
       </div>
+
+      {lightboxOpen && (pendingReceiptDataUrl || existingReceiptUrl) && (
+        <ReceiptViewerModal
+          imageUrl={pendingReceiptDataUrl || existingReceiptUrl}
+          title={description || 'Comprovante'}
+          subtitle={amountRaw ? `R$ ${amountRaw}` : undefined}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </div>
   );
 }

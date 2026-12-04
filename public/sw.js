@@ -1,4 +1,4 @@
-const CACHE_NAME = 'famicash-v1';
+const CACHE_NAME = 'famicash-v2';
 const APP_SHELL = ['/', '/manifest.json', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -29,8 +29,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Ignore external APIs (Supabase, Google Fonts, etc.) and non-http(s) requests
+  // Ignore external APIs (Supabase, Google Fonts, etc.), PHP API endpoints, and non-http(s) requests
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(

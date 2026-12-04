@@ -97,8 +97,12 @@ create table if not exists public.transactions (
   amount numeric(10,2) not null check (amount > 0),
   description text not null,
   transaction_date date not null default current_date,
+  receipt_path text,
   created_at timestamptz not null default now()
 );
+
+alter table public.transactions
+  add column if not exists receipt_path text;
 
 -- 1.7. Metas e Objetivos (Individuais ou Familiares)
 create table if not exists public.goals (
@@ -140,10 +144,18 @@ create table if not exists public.audit_logs (
 -- Índices para performance
 create index if not exists idx_family_members_user_id on public.family_members(user_id);
 create index if not exists idx_family_members_group_id on public.family_members(group_id);
+create index if not exists idx_family_groups_owner_id on public.family_groups(owner_id);
+create index if not exists idx_categories_group_id on public.categories(group_id);
+create index if not exists idx_categories_user_id on public.categories(user_id);
 create index if not exists idx_transactions_user_group_date on public.transactions(user_id, group_id, transaction_date desc);
 create index if not exists idx_transactions_group_date on public.transactions(group_id, transaction_date desc);
+create index if not exists idx_transactions_category_id on public.transactions(category_id);
+create index if not exists idx_transactions_personal_date on public.transactions(user_id, transaction_date desc) where group_id is null;
 create index if not exists idx_goals_user_group on public.goals(user_id, group_id);
+create index if not exists idx_goals_group_id on public.goals(group_id);
 create index if not exists idx_goal_contributions_goal_id on public.goal_contributions(goal_id);
+create index if not exists idx_goal_contributions_user_id on public.goal_contributions(user_id);
+create index if not exists idx_profiles_email_lower on public.profiles(lower(email));
 create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
 create index if not exists idx_audit_logs_user_date on public.audit_logs(user_id, created_at desc);
 create index if not exists idx_audit_logs_group_date on public.audit_logs(group_id, created_at desc);
@@ -151,6 +163,19 @@ create index if not exists idx_audit_logs_group_date on public.audit_logs(group_
 -- ----------------------------------------------------------------------------
 -- 2. FUNÇÕES AUXILIARES SECURITY DEFINER (Evitam recursão infinita em RLS)
 -- ----------------------------------------------------------------------------
+
+create or replace function public.try_parse_uuid(p_text text)
+returns uuid
+language plpgsql
+immutable
+set search_path = public
+as $$
+begin
+  return p_text::uuid;
+exception when others then
+  return null;
+end;
+$$;
 
 create or replace function public.is_super_admin()
 returns boolean
@@ -162,7 +187,7 @@ as $$
   select exists (
     select 1
     from public.profiles p
-    where p.id = auth.uid()
+    where p.id = (select auth.uid())
       and p.is_super_admin = true
   );
 $$;
@@ -179,7 +204,7 @@ as $$
       select 1
       from public.family_members fm
       where fm.group_id = p_group_id
-        and fm.user_id = auth.uid()
+        and fm.user_id = (select auth.uid())
     );
 $$;
 
@@ -195,7 +220,7 @@ as $$
       select 1
       from public.family_members fm
       where fm.group_id = p_group_id
-        and fm.user_id = auth.uid()
+        and fm.user_id = (select auth.uid())
         and fm.role = 'admin'
     );
 $$;
@@ -212,7 +237,7 @@ as $$
       select 1
       from public.family_members fm
       where fm.group_id = p_group_id
-        and fm.user_id = auth.uid()
+        and fm.user_id = (select auth.uid())
         and (fm.role = 'admin' or fm.can_view_group_balance = true)
     );
 $$;
@@ -230,7 +255,7 @@ as $$
       from public.family_members fm_me
       join public.family_members fm_other
         on fm_me.group_id = fm_other.group_id
-      where fm_me.user_id = auth.uid()
+      where fm_me.user_id = (select auth.uid())
         and fm_other.user_id = p_profile_id
     );
 $$;
@@ -370,6 +395,33 @@ create trigger protect_super_admin_column
   before update on public.profiles
   for each row execute function public.prevent_super_admin_escalation();
 
+-- 3.5b. Proteção contra alteração indevida de autoria (user_id imutável)
+create or replace function public.protect_immutable_owner()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.user_id is distinct from old.user_id then
+    if current_user not in ('postgres', 'supabase_admin', 'service_role')
+       and not public.is_super_admin() then
+      raise exception 'Não é permitido transferir a autoria do registro.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_transactions_owner on public.transactions;
+create trigger protect_transactions_owner
+  before update on public.transactions
+  for each row execute function public.protect_immutable_owner();
+
+drop trigger if exists protect_goals_owner on public.goals;
+create trigger protect_goals_owner
+  before update on public.goals
+  for each row execute function public.protect_immutable_owner();
+
 -- 3.6. Auditoria Automática para alterações em tabelas principais
 create or replace function public.audit_table_changes()
 returns trigger
@@ -453,14 +505,23 @@ begin
       v_action := 'transaction_created';
       v_summary := 'Lançou ' || (case when new.type = 'income' then 'receita' else 'despesa' end)
         || ' "' || new.description || '" (R$ ' || trim(to_char(new.amount, '999999990D99')) || ')';
-      v_meta := jsonb_build_object('type', new.type, 'amount', new.amount, 'description', new.description);
+      v_meta := jsonb_build_object(
+        'type', new.type,
+        'amount', new.amount,
+        'description', new.description,
+        'has_receipt', new.receipt_path is not null
+      );
     elsif tg_op = 'UPDATE' then
       v_actor_id := coalesce(v_actor_id, new.user_id);
       v_group_id := new.group_id;
       v_entity_id := new.id::text;
       v_action := 'transaction_updated';
       v_summary := 'Editou lançamento "' || new.description || '" (R$ ' || trim(to_char(new.amount, '999999990D99')) || ')';
-      v_meta := jsonb_build_object('old_amount', old.amount, 'new_amount', new.amount);
+      v_meta := jsonb_build_object(
+        'old_amount', old.amount,
+        'new_amount', new.amount,
+        'has_receipt', new.receipt_path is not null
+      );
     else
       v_actor_id := coalesce(v_actor_id, old.user_id);
       v_group_id := old.group_id;
@@ -670,118 +731,139 @@ alter table public.audit_logs enable row level security;
 -- 5.1. Policies: profiles
 drop policy if exists "profiles_select" on public.profiles;
 create policy "profiles_select" on public.profiles
-  for select using (
-    auth.uid() = id
+  for select to authenticated
+  using (
+    (select auth.uid()) = id
     or public.shares_group_with(id)
     or public.is_super_admin()
   );
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
-  for update using (auth.uid() = id or public.is_super_admin())
-  with check (auth.uid() = id or public.is_super_admin());
+  for update to authenticated
+  using ((select auth.uid()) = id or public.is_super_admin())
+  with check ((select auth.uid()) = id or public.is_super_admin());
 
 -- 5.2. Policies: family_groups
 drop policy if exists "family_groups_select" on public.family_groups;
 create policy "family_groups_select" on public.family_groups
-  for select using (
-    owner_id = auth.uid()
+  for select to authenticated
+  using (
+    owner_id = (select auth.uid())
     or public.is_group_member(id)
     or public.is_super_admin()
   );
 
 drop policy if exists "family_groups_insert" on public.family_groups;
 create policy "family_groups_insert" on public.family_groups
-  for insert with check (auth.uid() = owner_id or public.is_super_admin());
+  for insert to authenticated
+  with check ((select auth.uid()) = owner_id or public.is_super_admin());
 
 drop policy if exists "family_groups_update_admin" on public.family_groups;
 create policy "family_groups_update_admin" on public.family_groups
-  for update using (public.is_group_admin(id) or public.is_super_admin())
+  for update to authenticated
+  using (public.is_group_admin(id) or public.is_super_admin())
   with check (public.is_group_admin(id) or public.is_super_admin());
 
 drop policy if exists "family_groups_delete_admin" on public.family_groups;
 create policy "family_groups_delete_admin" on public.family_groups
-  for delete using (public.is_group_admin(id) or public.is_super_admin());
+  for delete to authenticated
+  using (public.is_group_admin(id) or public.is_super_admin());
 
 -- 5.3. Policies: family_members
 drop policy if exists "family_members_select" on public.family_members;
 create policy "family_members_select" on public.family_members
-  for select using (
-    user_id = auth.uid()
+  for select to authenticated
+  using (
+    user_id = (select auth.uid())
     or public.is_group_member(group_id)
     or public.is_super_admin()
   );
 
 drop policy if exists "family_members_insert_admin" on public.family_members;
 create policy "family_members_insert_admin" on public.family_members
-  for insert with check (public.is_group_admin(group_id) or public.is_super_admin());
+  for insert to authenticated
+  with check (public.is_group_admin(group_id) or public.is_super_admin());
 
 drop policy if exists "family_members_update_admin" on public.family_members;
 create policy "family_members_update_admin" on public.family_members
-  for update using (public.is_group_admin(group_id) or public.is_super_admin())
+  for update to authenticated
+  using (public.is_group_admin(group_id) or public.is_super_admin())
   with check (public.is_group_admin(group_id) or public.is_super_admin());
 
 drop policy if exists "family_members_delete" on public.family_members;
 create policy "family_members_delete" on public.family_members
-  for delete using (
+  for delete to authenticated
+  using (
     public.is_group_admin(group_id)
-    or user_id = auth.uid()
+    or user_id = (select auth.uid())
     or public.is_super_admin()
   );
 
 -- 5.4. Policies: categories
 drop policy if exists "categories_select" on public.categories;
 create policy "categories_select" on public.categories
-  for select using (
+  for select to authenticated
+  using (
     public.is_super_admin()
     or (group_id is null and user_id is null)
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_member(group_id))
   );
 
 drop policy if exists "categories_insert" on public.categories;
 create policy "categories_insert" on public.categories
-  for insert with check (
+  for insert to authenticated
+  with check (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "categories_update" on public.categories;
 create policy "categories_update" on public.categories
-  for update using (
+  for update to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and public.is_group_admin(group_id))
+  )
+  with check (
+    public.is_super_admin()
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "categories_delete" on public.categories;
 create policy "categories_delete" on public.categories
-  for delete using (
+  for delete to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 -- 5.5. Policies: transactions
 drop policy if exists "transactions_select" on public.transactions;
 create policy "transactions_select" on public.transactions
-  for select using (
+  for select to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (
       group_id is not null
       and public.is_group_member(group_id)
-      and (user_id = auth.uid() or public.can_view_group_transactions(group_id))
+      and (user_id = (select auth.uid()) or public.can_view_group_transactions(group_id))
     )
   );
 
 drop policy if exists "transactions_insert" on public.transactions;
 create policy "transactions_insert" on public.transactions
-  for insert with check (
+  for insert to authenticated
+  with check (
     public.is_super_admin()
     or (
-      user_id = auth.uid()
+      user_id = (select auth.uid())
       and (
         group_id is null
         or public.is_group_member(group_id)
@@ -791,74 +873,85 @@ create policy "transactions_insert" on public.transactions
 
 drop policy if exists "transactions_update" on public.transactions;
 create policy "transactions_update" on public.transactions
-  for update using (
+  for update to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
-    or (group_id is not null and (user_id = auth.uid() or public.is_group_admin(group_id)))
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
   )
   with check (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
-    or (group_id is not null and public.is_group_member(group_id))
+    or (group_id is null and user_id = (select auth.uid()))
+    or (
+      group_id is not null
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+      and public.is_group_member(group_id)
+    )
   );
 
 drop policy if exists "transactions_delete" on public.transactions;
 create policy "transactions_delete" on public.transactions
-  for delete using (
+  for delete to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
-    or (group_id is not null and (user_id = auth.uid() or public.is_group_admin(group_id)))
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
   );
 
 -- 5.6. Policies: goals
 drop policy if exists "goals_select" on public.goals;
 create policy "goals_select" on public.goals
-  for select using (
+  for select to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_member(group_id))
   );
 
 drop policy if exists "goals_insert" on public.goals;
 create policy "goals_insert" on public.goals
-  for insert with check (
+  for insert to authenticated
+  with check (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
-    or (group_id is not null and user_id = auth.uid() and public.is_group_admin(group_id))
+    or (group_id is null and user_id = (select auth.uid()))
+    or (group_id is not null and user_id = (select auth.uid()) and public.is_group_admin(group_id))
   );
 
 drop policy if exists "goals_update" on public.goals;
 create policy "goals_update" on public.goals
-  for update using (
+  for update to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   )
   with check (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "goals_delete" on public.goals;
 create policy "goals_delete" on public.goals
-  for delete using (
+  for delete to authenticated
+  using (
     public.is_super_admin()
-    or (group_id is null and user_id = auth.uid())
+    or (group_id is null and user_id = (select auth.uid()))
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 -- 5.7. Policies: goal_contributions
 drop policy if exists "goal_contributions_select" on public.goal_contributions;
 create policy "goal_contributions_select" on public.goal_contributions
-  for select using (
+  for select to authenticated
+  using (
     public.is_super_admin()
     or exists (
       select 1
       from public.goals g
       where g.id = goal_id
         and (
-          (g.group_id is null and g.user_id = auth.uid())
+          (g.group_id is null and g.user_id = (select auth.uid()))
           or (g.group_id is not null and public.is_group_member(g.group_id))
         )
     )
@@ -866,16 +959,17 @@ create policy "goal_contributions_select" on public.goal_contributions
 
 drop policy if exists "goal_contributions_insert" on public.goal_contributions;
 create policy "goal_contributions_insert" on public.goal_contributions
-  for insert with check (
+  for insert to authenticated
+  with check (
     public.is_super_admin()
     or (
-      user_id = auth.uid()
+      user_id = (select auth.uid())
       and exists (
         select 1
         from public.goals g
         where g.id = goal_id
           and (
-            (g.group_id is null and g.user_id = auth.uid())
+            (g.group_id is null and g.user_id = (select auth.uid()))
             or (g.group_id is not null and public.is_group_member(g.group_id))
           )
       )
@@ -884,9 +978,10 @@ create policy "goal_contributions_insert" on public.goal_contributions
 
 drop policy if exists "goal_contributions_delete" on public.goal_contributions;
 create policy "goal_contributions_delete" on public.goal_contributions
-  for delete using (
+  for delete to authenticated
+  using (
     public.is_super_admin()
-    or user_id = auth.uid()
+    or user_id = (select auth.uid())
     or exists (
       select 1
       from public.goals g
@@ -899,18 +994,41 @@ create policy "goal_contributions_delete" on public.goal_contributions
 -- 5.8. Policies: audit_logs (Imutável: apenas SELECT e INSERT)
 drop policy if exists "audit_logs_select" on public.audit_logs;
 create policy "audit_logs_select" on public.audit_logs
-  for select using (
+  for select to authenticated
+  using (
     public.is_super_admin()
-    or user_id = auth.uid()
+    or user_id = (select auth.uid())
     or (group_id is not null and public.is_group_admin(group_id))
   );
 
 drop policy if exists "audit_logs_insert" on public.audit_logs;
 create policy "audit_logs_insert" on public.audit_logs
-  for insert with check (
-    auth.uid() is not null
-    and (user_id = auth.uid() or public.is_super_admin())
+  for insert to authenticated
+  with check (
+    (select auth.uid()) is not null
+    and (user_id = (select auth.uid()) or public.is_super_admin())
   );
+
+-- 5.9. Privilégios mínimos de execução nas funções
+revoke execute on function public.generate_invite_code() from public, anon;
+revoke execute on function public.try_parse_uuid(text) from public, anon;
+revoke execute on function public.is_super_admin() from public, anon;
+revoke execute on function public.is_group_member(uuid) from public, anon;
+revoke execute on function public.is_group_admin(uuid) from public, anon;
+revoke execute on function public.can_view_group_transactions(uuid) from public, anon;
+revoke execute on function public.shares_group_with(uuid) from public, anon;
+revoke execute on function public.join_group_by_invite_code(text) from public, anon;
+revoke execute on function public.regenerate_invite_code(uuid) from public, anon;
+
+grant execute on function public.generate_invite_code() to authenticated, service_role;
+grant execute on function public.try_parse_uuid(text) to authenticated, service_role;
+grant execute on function public.is_super_admin() to authenticated, service_role;
+grant execute on function public.is_group_member(uuid) to authenticated, service_role;
+grant execute on function public.is_group_admin(uuid) to authenticated, service_role;
+grant execute on function public.can_view_group_transactions(uuid) to authenticated, service_role;
+grant execute on function public.shares_group_with(uuid) to authenticated, service_role;
+grant execute on function public.join_group_by_invite_code(text) to authenticated, service_role;
+grant execute on function public.regenerate_invite_code(uuid) to authenticated, service_role;
 
 -- ----------------------------------------------------------------------------
 -- 6. SEED DE CATEGORIAS PADRÃO GLOBAIS (group_id IS NULL AND user_id IS NULL)
@@ -935,3 +1053,128 @@ insert into public.categories (id, group_id, user_id, name, type, icon) values
   ('00000000-0000-4000-a000-000000000104', null, null, 'Presente / Bônus', 'income', 'gift'),
   ('00000000-0000-4000-a000-000000000105', null, null, 'Outras Receitas', 'income', 'plus-circle')
 on conflict (id) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- 7. STORAGE DE COMPROVANTES (BUCKET PRIVADO + RLS MULTI-USUÁRIO / GRUPO)
+-- ----------------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'receipts',
+  'receipts',
+  false,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+  set public = false,
+      file_size_limit = 5242880,
+      allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
+
+drop policy if exists "receipts_select" on storage.objects;
+create policy "receipts_select" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'receipts'
+    and (
+      public.is_super_admin()
+      or (
+        (storage.foldername(name))[1] = 'personal'
+        and (storage.foldername(name))[2] = (select auth.uid())::text
+      )
+      or (
+        (storage.foldername(name))[1] = 'group'
+        and public.try_parse_uuid((storage.foldername(name))[2]) is not null
+        and public.is_group_member(public.try_parse_uuid((storage.foldername(name))[2]))
+        and (
+          (storage.foldername(name))[3] = (select auth.uid())::text
+          or public.can_view_group_transactions(public.try_parse_uuid((storage.foldername(name))[2]))
+        )
+      )
+    )
+  );
+
+drop policy if exists "receipts_insert" on storage.objects;
+create policy "receipts_insert" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'receipts'
+    and (
+      public.is_super_admin()
+      or (
+        (storage.foldername(name))[1] = 'personal'
+        and (storage.foldername(name))[2] = (select auth.uid())::text
+      )
+      or (
+        (storage.foldername(name))[1] = 'group'
+        and public.try_parse_uuid((storage.foldername(name))[2]) is not null
+        and (storage.foldername(name))[3] = (select auth.uid())::text
+        and public.is_group_member(public.try_parse_uuid((storage.foldername(name))[2]))
+      )
+    )
+  );
+
+drop policy if exists "receipts_update" on storage.objects;
+create policy "receipts_update" on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'receipts'
+    and (
+      public.is_super_admin()
+      or (
+        (storage.foldername(name))[1] = 'personal'
+        and (storage.foldername(name))[2] = (select auth.uid())::text
+      )
+      or (
+        (storage.foldername(name))[1] = 'group'
+        and public.try_parse_uuid((storage.foldername(name))[2]) is not null
+        and public.is_group_member(public.try_parse_uuid((storage.foldername(name))[2]))
+        and (
+          (storage.foldername(name))[3] = (select auth.uid())::text
+          or public.is_group_admin(public.try_parse_uuid((storage.foldername(name))[2]))
+        )
+      )
+    )
+  )
+  with check (
+    bucket_id = 'receipts'
+    and (
+      public.is_super_admin()
+      or (
+        (storage.foldername(name))[1] = 'personal'
+        and (storage.foldername(name))[2] = (select auth.uid())::text
+      )
+      or (
+        (storage.foldername(name))[1] = 'group'
+        and public.try_parse_uuid((storage.foldername(name))[2]) is not null
+        and public.is_group_member(public.try_parse_uuid((storage.foldername(name))[2]))
+        and (
+          (storage.foldername(name))[3] = (select auth.uid())::text
+          or public.is_group_admin(public.try_parse_uuid((storage.foldername(name))[2]))
+        )
+      )
+    )
+  );
+
+drop policy if exists "receipts_delete" on storage.objects;
+create policy "receipts_delete" on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'receipts'
+    and (
+      public.is_super_admin()
+      or (
+        (storage.foldername(name))[1] = 'personal'
+        and (storage.foldername(name))[2] = (select auth.uid())::text
+      )
+      or (
+        (storage.foldername(name))[1] = 'group'
+        and public.try_parse_uuid((storage.foldername(name))[2]) is not null
+        and public.is_group_member(public.try_parse_uuid((storage.foldername(name))[2]))
+        and (
+          (storage.foldername(name))[3] = (select auth.uid())::text
+          or public.is_group_admin(public.try_parse_uuid((storage.foldername(name))[2]))
+        )
+      )
+    )
+  );

@@ -26,7 +26,20 @@
   </IfModule>
 </FilesMatch>
 
-# Evitar cache antigo no Service Worker e index.html
+# Cache longo imutável para assets estáticos com hash (/assets/*.js, *.css)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(js|css)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # Cabeçalhos de segurança HTTP
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+</IfModule>
+
+# Evitar cache antigo no Service Worker e index.html (regra final tem prioridade)
 <FilesMatch "^(index\.html|sw\.js)$">
   <IfModule mod_headers.c>
     Header set Cache-Control "no-cache, no-store, must-revalidate"

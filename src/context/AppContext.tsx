@@ -23,6 +23,10 @@ import type {
 export type AppMode = 'supabase' | 'demo';
 export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
 
+export type ReceiptEditAction =
+  | { action: 'replace'; dataUrl: string; groupId: string | null; oldReceiptPath?: string | null }
+  | { action: 'remove'; oldReceiptPath?: string | null };
+
 interface ToastMessage {
   id: number;
   type: 'success' | 'error' | 'info';
@@ -86,9 +90,18 @@ interface AppContextValue {
   regenerateInviteCode: (groupId: string) => Promise<string>;
   toggleMemberBalanceVisibility: (memberId: string, canView: boolean) => Promise<void>;
   removeGroupMember: (memberId: string, isSelf?: boolean) => Promise<void>;
-  addTransaction: (input: TransactionInput, alsoShareGroupId?: string | null) => Promise<Transaction>;
-  editTransaction: (transactionId: string, updates: Partial<TransactionInput>) => Promise<void>;
+  addTransaction: (
+    input: TransactionInput,
+    alsoShareGroupId?: string | null,
+    receiptDataUrl?: string | null
+  ) => Promise<Transaction>;
+  editTransaction: (
+    transactionId: string,
+    updates: Partial<TransactionInput>,
+    receiptChange?: ReceiptEditAction
+  ) => Promise<void>;
   removeTransaction: (transactionId: string) => Promise<void>;
+  getReceiptUrl: (receiptPath: string) => Promise<string | null>;
   addGoal: (input: GoalInput) => Promise<Goal>;
   editGoal: (goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>) => Promise<void>;
   removeGoal: (goalId: string) => Promise<void>;
@@ -206,6 +219,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setGoals([]);
         setAllProfiles([]);
         setAuditLogs([]);
+        service.clearReceiptUrlCache?.();
         return;
       }
 
@@ -239,19 +253,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsLoadingData(true);
     try {
       const groupId = workspace.type === 'group' ? workspace.group.id : null;
-      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers, loadedLogs] =
+      const [loadedCategories, loadedTransactions, loadedGoals, loadedMembers] =
         await Promise.all([
           service.getCategories(user.id, groupId),
           service.getTransactions(user.id, groupId, period),
           service.getGoals(user.id, groupId),
           groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
-          service.getAuditLogs(120).catch(() => [] as AuditLog[]),
         ]);
       setCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
-      setAuditLogs(loadedLogs);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
       showToast(msg, 'error');
@@ -305,6 +317,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshWorkspaceData();
   }, [user, workspace, period, refreshWorkspaceData]);
 
+  // Lazy-load audit history only when user opens the Perfil / Grupo tab
+  useEffect(() => {
+    if (!user || activeTab !== 'family') return;
+    refreshAuditLogs();
+  }, [user, activeTab, workspace, refreshAuditLogs]);
+
   // Process pending invite automatically once user logs in
   useEffect(() => {
     if (!user || !pendingInviteCode) return;
@@ -357,11 +375,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         .catch(() => undefined);
     }
     await service.signOut();
+    lastLoadedUserIdRef.current = null;
     setUser(null);
     setProfile(null);
     setGroups([]);
+    setMembers([]);
+    setCategories([]);
+    setTransactions([]);
+    setGoals([]);
     setAllProfiles([]);
     setAuditLogs([]);
+    service.clearReceiptUrlCache?.();
     setWorkspaceToPersonal();
     setActiveTab('home');
   }, [user, profile, service, setWorkspaceToPersonal]);
@@ -558,13 +582,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addTransaction = useCallback(
-    async (input: TransactionInput, alsoShareGroupId?: string | null) => {
+    async (
+      input: TransactionInput,
+      alsoShareGroupId?: string | null,
+      receiptDataUrl?: string | null
+    ) => {
       if (!user) throw new Error('Usuário não autenticado.');
-      const created = await service.createTransaction(user.id, input);
+
+      let primaryReceiptPath: string | null = input.receipt_path ?? null;
+      if (receiptDataUrl) {
+        primaryReceiptPath = await service.uploadTransactionReceipt(
+          user.id,
+          input.group_id,
+          receiptDataUrl
+        );
+      }
+
+      const created = await service.createTransaction(user.id, {
+        ...input,
+        receipt_path: primaryReceiptPath,
+      });
+
       if (alsoShareGroupId && input.group_id === null) {
+        let mirrorReceiptPath: string | null = null;
+        if (receiptDataUrl) {
+          mirrorReceiptPath = await service.uploadTransactionReceipt(
+            user.id,
+            alsoShareGroupId,
+            receiptDataUrl
+          );
+        }
         await service.createTransaction(user.id, {
           ...input,
           group_id: alsoShareGroupId,
+          receipt_path: mirrorReceiptPath,
         });
       }
 
@@ -622,8 +673,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const editTransaction = useCallback(
-    async (transactionId: string, updates: Partial<TransactionInput>) => {
-      await service.updateTransaction(transactionId, updates);
+    async (
+      transactionId: string,
+      updates: Partial<TransactionInput>,
+      receiptChange?: ReceiptEditAction
+    ) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const finalUpdates: Partial<TransactionInput> = { ...updates };
+
+      if (receiptChange?.action === 'replace') {
+        const newPath = await service.uploadTransactionReceipt(
+          user.id,
+          receiptChange.groupId,
+          receiptChange.dataUrl
+        );
+        finalUpdates.receipt_path = newPath;
+      } else if (receiptChange?.action === 'remove') {
+        finalUpdates.receipt_path = null;
+      }
+
+      await service.updateTransaction(transactionId, finalUpdates);
+
+      if (receiptChange?.oldReceiptPath) {
+        await service.deleteTransactionReceipt(receiptChange.oldReceiptPath).catch(() => undefined);
+      }
+
       if (updates.transaction_date) {
         const [yearStr, monthStr] = updates.transaction_date.slice(0, 10).split('-');
         const txYear = Number(yearStr);
@@ -641,7 +715,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await refreshWorkspaceData();
       showToast('Lançamento atualizado!');
     },
-    [service, period, refreshWorkspaceData, showToast]
+    [user, service, period, refreshWorkspaceData, showToast]
   );
 
   const removeTransaction = useCallback(
@@ -651,6 +725,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast('Lançamento excluído.');
     },
     [service, refreshWorkspaceData, showToast]
+  );
+
+  const getReceiptUrl = useCallback(
+    async (receiptPath: string) => service.getTransactionReceiptUrl(receiptPath),
+    [service]
   );
 
   const addGoal = useCallback(
@@ -746,6 +825,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addTransaction,
     editTransaction,
     removeTransaction,
+    getReceiptUrl,
     addGoal,
     editGoal,
     removeGoal,

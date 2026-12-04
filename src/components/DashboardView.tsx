@@ -10,6 +10,7 @@ interface DashboardViewProps {
   onOpenQuickAdd: () => void;
   onScanReceiptFile: (file: File) => void;
   onEditTransaction: (tx: TransactionWithRelations) => void;
+  onViewReceipt: (tx: TransactionWithRelations) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
 }
 
@@ -17,6 +18,7 @@ export function DashboardView({
   onOpenQuickAdd,
   onScanReceiptFile,
   onEditTransaction,
+  onViewReceipt,
   onContributeGoal,
 }: DashboardViewProps) {
   const { workspace, transactions, setActiveTab, isLoadingData } = useApp();
@@ -62,7 +64,7 @@ export function DashboardView({
                 <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
               </p>
               <p className="text-[11px] text-emerald-50/90 truncate mt-0.5">
-                Tire foto do cupom fiscal e o app preenche a despesa na hora
+                Tire foto da notinha ou comprovante — a IA preenche e salva a foto no lançamento
               </p>
             </div>
           </div>
@@ -122,6 +124,7 @@ export function DashboardView({
                 transaction={tx}
                 showAuthor={isGroup}
                 onSelect={onEditTransaction}
+                onViewReceipt={onViewReceipt}
               />
             ))}
           </div>

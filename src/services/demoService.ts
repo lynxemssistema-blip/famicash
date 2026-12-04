@@ -863,6 +863,7 @@ export const demoService: DataService = {
       amount: Number(input.amount),
       description: input.description.trim(),
       transaction_date: input.transaction_date,
+      receipt_path: input.receipt_path ?? null,
       created_at: new Date().toISOString(),
     };
     store.transactions.push(tx);
@@ -895,6 +896,22 @@ export const demoService: DataService = {
     const store = loadStore();
     store.transactions = store.transactions.filter((t) => t.id !== transactionId);
     saveStore(store);
+  },
+
+  async uploadTransactionReceipt(_userId: string, _groupId: string | null, imageDataUrl: string): Promise<string> {
+    return imageDataUrl;
+  },
+
+  async getTransactionReceiptUrl(receiptPath: string): Promise<string | null> {
+    return receiptPath || null;
+  },
+
+  async deleteTransactionReceipt(): Promise<void> {
+    // no-op in demo store
+  },
+
+  clearReceiptUrlCache(): void {
+    // no-op in demo store
   },
 
   async getGoals(userId: string, groupId: string | null): Promise<GoalWithContributions[]> {

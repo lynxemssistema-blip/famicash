@@ -1,5 +1,5 @@
 import { getTodayISO } from '../lib/format';
-import { compressReceiptImage } from '../lib/imageCompress';
+import { compressReceiptImage, type CompressedReceiptImage } from '../lib/imageCompress';
 import { supabase } from '../lib/supabase';
 import type { Category, TransactionType } from '../types/database';
 
@@ -62,11 +62,12 @@ export function normalizeReceiptResult(
 
 export async function scanReceipt(params: {
   file: File;
+  compressed?: CompressedReceiptImage;
   categories: Category[];
   mode: 'supabase' | 'demo';
 }): Promise<ScanReceiptOutput> {
   const { file, categories, mode } = params;
-  const compressed = await compressReceiptImage(file);
+  const compressed = params.compressed ?? (await compressReceiptImage(file));
   const todayDate = getTodayISO();
 
   if (mode === 'demo') {

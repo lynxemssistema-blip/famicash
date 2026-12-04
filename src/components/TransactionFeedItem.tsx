@@ -1,3 +1,4 @@
+import { Camera } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CategoryIcon } from './CategoryIcon';
 import { formatCurrency, formatDateBR } from '../lib/format';
@@ -7,22 +8,32 @@ interface TransactionFeedItemProps {
   transaction: TransactionWithRelations;
   showAuthor?: boolean;
   onSelect?: (tx: TransactionWithRelations) => void;
+  onViewReceipt?: (tx: TransactionWithRelations) => void;
 }
 
 export function TransactionFeedItem({
   transaction,
   showAuthor = false,
   onSelect,
+  onViewReceipt,
 }: TransactionFeedItemProps) {
   const isIncome = transaction.type === 'income';
   const authorName = transaction.author?.full_name || 'Membro';
   const categoryName = transaction.category?.name || (isIncome ? 'Receita' : 'Despesa');
+  const hasReceipt = Boolean(transaction.receipt_path);
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onSelect?.(transaction)}
-      className="w-full flex items-center justify-between gap-3 p-3 rounded-2xl bg-white border border-slate-100 hover:border-slate-200 hover:bg-slate-50/70 active:scale-[0.99] transition-all text-left"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect?.(transaction);
+        }
+      }}
+      className="w-full flex items-center justify-between gap-3 p-3 rounded-2xl bg-white border border-slate-100 hover:border-slate-200 hover:bg-slate-50/70 active:scale-[0.99] transition-all text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
     >
       <div className="flex items-center gap-3 min-w-0">
         <span
@@ -34,9 +45,26 @@ export function TransactionFeedItem({
         </span>
 
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-900 truncate">
-            {transaction.description}
-          </p>
+          <div className="flex items-center gap-1.5">
+            <p className="text-sm font-semibold text-slate-900 truncate">
+              {transaction.description}
+            </p>
+            {hasReceipt && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  (onViewReceipt ?? onSelect)?.(transaction);
+                }}
+                title="Visualizar foto do comprovante"
+                aria-label="Visualizar foto do comprovante"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold shrink-0 transition-colors"
+              >
+                <Camera className="w-3 h-3" />
+                <span>Comprovante</span>
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
             {showAuthor && (
               <span className="inline-flex items-center gap-1 font-medium text-slate-700">
@@ -63,6 +91,6 @@ export function TransactionFeedItem({
       >
         {isIncome ? '+' : '-'} {formatCurrency(transaction.amount)}
       </span>
-    </button>
+    </div>
   );
 }

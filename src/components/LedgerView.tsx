@@ -7,9 +7,10 @@ import { TransactionFeedItem } from './TransactionFeedItem';
 
 interface LedgerViewProps {
   onEditTransaction: (tx: TransactionWithRelations) => void;
+  onViewReceipt: (tx: TransactionWithRelations) => void;
 }
 
-export function LedgerView({ onEditTransaction }: LedgerViewProps) {
+export function LedgerView({ onEditTransaction, onViewReceipt }: LedgerViewProps) {
   const { workspace, transactions, categories, members, canViewGroupBalance } = useApp();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income'>('all');
@@ -170,6 +171,7 @@ export function LedgerView({ onEditTransaction }: LedgerViewProps) {
                     transaction={tx}
                     showAuthor={isGroup}
                     onSelect={onEditTransaction}
+                    onViewReceipt={onViewReceipt}
                   />
                 ))}
               </div>

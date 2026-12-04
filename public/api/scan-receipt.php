@@ -2,7 +2,22 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+
+$configPath = __DIR__ . '/config.php';
+/** @var array<string, mixed> $config */
+$config = file_exists($configPath) ? (require $configPath) : [];
+$appUrl = rtrim((string) ($config['APP_URL'] ?? 'https://famicash.lynxems.com.br'), '/');
+
+$allowedOrigins = array_values(array_filter([
+    $appUrl,
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+]));
+$origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $origin);
+    header('Vary: Origin');
+}
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 
@@ -18,15 +33,44 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$configPath = __DIR__ . '/config.php';
 if (!file_exists($configPath)) {
     http_response_code(500);
     echo json_encode(['error' => 'Arquivo api/config.php não configurado no servidor.']);
     exit;
 }
 
-/** @var array<string, mixed> $config */
-$config = require $configPath;
+function checkScanRateLimit(string $userId, int $maxHits = 30, int $windowSeconds = 900): bool
+{
+    $dir = rtrim(sys_get_temp_dir(), '/\\');
+    $path = $dir . DIRECTORY_SEPARATOR . 'famicash_scan_' . sha1($userId) . '.json';
+    $now = time();
+    $fp = @fopen($path, 'c+');
+    if (!$fp) {
+        return true;
+    }
+    $allowed = true;
+    if (flock($fp, LOCK_EX)) {
+        rewind($fp);
+        $raw = stream_get_contents($fp);
+        $hits = json_decode($raw ?: '[]', true);
+        if (!is_array($hits)) {
+            $hits = [];
+        }
+        $cutoff = $now - $windowSeconds;
+        $hits = array_values(array_filter($hits, static fn($t) => is_int($t) && $t > $cutoff));
+        if (count($hits) >= $maxHits) {
+            $allowed = false;
+        } else {
+            $hits[] = $now;
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($hits));
+        }
+        flock($fp, LOCK_UN);
+    }
+    fclose($fp);
+    return $allowed;
+}
 
 function readBearerToken(): string
 {
@@ -105,6 +149,12 @@ try {
     $userId = (string) $userCheck['body']['id'];
     $userEmail = (string) ($userCheck['body']['email'] ?? '');
 
+    if (!checkScanRateLimit($userId, 30, 900)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Limite temporário de leituras por IA atingido. Aguarde alguns minutos.']);
+        exit;
+    }
+
     if ($geminiKey === '' || $geminiKey === 'sua_chave_google_ai_studio') {
         http_response_code(503);
         echo json_encode([
@@ -133,10 +183,29 @@ try {
         exit;
     }
 
-    $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!in_array($mimeType, $allowedMimes, true)) {
-        $mimeType = 'image/jpeg';
+    $decodedBytes = base64_decode($imageBase64, true);
+    if ($decodedBytes === false || strlen($decodedBytes) < 12) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Imagem codificada inválida. Tente tirar a foto novamente.']);
+        exit;
     }
+
+    $detectedMime = null;
+    if (substr($decodedBytes, 0, 3) === "\xFF\xD8\xFF") {
+        $detectedMime = 'image/jpeg';
+    } elseif (substr($decodedBytes, 0, 8) === "\x89PNG\r\n\x1A\n") {
+        $detectedMime = 'image/png';
+    } elseif (substr($decodedBytes, 0, 4) === 'RIFF' && substr($decodedBytes, 8, 4) === 'WEBP') {
+        $detectedMime = 'image/webp';
+    }
+    unset($decodedBytes);
+
+    if ($detectedMime === null) {
+        http_response_code(400);
+        echo json_encode(['error' => 'Formato de imagem inválido. Envie JPG, PNG ou WebP válido.']);
+        exit;
+    }
+    $mimeType = $detectedMime;
 
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $todayDate)) {
         $todayDate = date('Y-m-d');
@@ -300,6 +369,7 @@ PROMPT;
     http_response_code(200);
     echo json_encode(['ok' => true, 'result' => $result]);
 } catch (Throwable $e) {
+    error_log('FamiCash scan-receipt error: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['error' => $e->getMessage()]);
+    echo json_encode(['error' => 'Não foi possível processar a imagem da notinha no momento. Tente novamente.']);
 }
