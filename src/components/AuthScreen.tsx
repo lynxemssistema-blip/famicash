@@ -3,113 +3,183 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowRight,
+  CalendarClock,
+  Camera,
   CheckCircle2,
-  Eye,
   FileSpreadsheet,
+  Flame,
   Gauge,
   Home,
+  Landmark,
   Lock,
   Mail,
+  PartyPopper,
+  Plane,
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Target,
+  Trophy,
   Users,
   Wallet,
-  Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 type AuthTab = 'login' | 'signup' | 'recover';
 
-const PAIN_POINTS = [
+const USE_CASES = [
   {
-    icon: Wallet,
-    title: 'Gastos espalhados sem visibilidade',
+    icon: Flame,
+    tag: 'Ex.: Churrasco de Domingo',
+    title: 'Churrasco & Resenha da Galera',
     description:
-      'Cada pessoa da casa compra no mercado, farmácia ou delivery e, no fim do mês, ninguém sabe exatamente para onde o dinheiro foi.',
+      'Rachou a picanha, o carvão e as bebidas? Cada pessoa fotografa o cupom do mercado, a IA lê o valor e todo mundo acompanha o total gasto ao vivo.',
+    cardClass: 'bg-amber-50/70 border-amber-200/80',
+    iconClass: 'bg-amber-500 text-white',
+    tagClass: 'bg-amber-100 text-amber-800',
+  },
+  {
+    icon: PartyPopper,
+    tag: 'Ex.: Festa Americana da Turma',
+    title: 'Festa Americana & Comemorações',
+    description:
+      'Aniversário, chá de bebê, Natal ou confraternização da firma: registre bolo, decoração, descartáveis e bebidas com foto do comprovante e zero confusão.',
+    cardClass: 'bg-rose-50/70 border-rose-200/80',
+    iconClass: 'bg-rose-500 text-white',
+    tagClass: 'bg-rose-100 text-rose-800',
+  },
+  {
+    icon: Home,
+    tag: 'Ex.: Orçamento da Casa',
+    title: 'Casa, Família & Dia a Dia',
+    description:
+      'Supermercado, contas fixas, financiamentos, parcelas e sonhos compartilhados. O Semáforo de Gastos avisa antes do orçamento do mês apertar.',
+    cardClass: 'bg-emerald-50/70 border-emerald-200/80',
+    iconClass: 'bg-emerald-600 text-white',
+    tagClass: 'bg-emerald-100 text-emerald-800',
+  },
+  {
+    icon: Plane,
+    tag: 'Ex.: Feriadão na Praia',
+    title: 'Viagem com Amigos & Passeios',
+    description:
+      'Casa alugada, gasolina, pedágio e passeios em um único painel. Monte a meta da viagem e acompanhe as contribuições de cada participante.',
+    cardClass: 'bg-sky-50/70 border-sky-200/80',
+    iconClass: 'bg-sky-600 text-white',
+    tagClass: 'bg-sky-100 text-sky-800',
+  },
+  {
+    icon: Trophy,
+    tag: 'Ex.: Futebol de Quinta',
+    title: 'Futebol, Formatura & Eventos',
+    description:
+      'Rachão da semana, república estudantil, comissão de formatura ou evento comunitário: controle mensalidades, recebimentos programados e pagamentos.',
+    cardClass: 'bg-violet-50/70 border-violet-200/80',
+    iconClass: 'bg-violet-600 text-white',
+    tagClass: 'bg-violet-100 text-violet-800',
   },
   {
     icon: Lock,
-    title: 'Mistura entre dinheiro pessoal e da família',
+    tag: 'Ex.: Minha Conta Privada',
+    title: 'Sua Carteira Pessoal 100% Privada',
     description:
-      'Sem separação clara, pagar contas da casa junto com gastos pessoais gera ruído, perda de privacidade e falta de autonomia.',
+      'Participe de quantos grupos quiser mantendo seus bancos (Nubank, C6, Itaú, BB), faturas de cartão e gastos individuais totalmente invisíveis para os outros.',
+    cardClass: 'bg-slate-100/80 border-slate-200',
+    iconClass: 'bg-slate-800 text-white',
+    tagClass: 'bg-slate-200 text-slate-800',
+  },
+];
+
+const PAIN_POINTS = [
+  {
+    icon: Wallet,
+    title: 'Aquele clássico: "quanto deu o churrasco mesmo?"',
+    description:
+      'Um paga o açougue, outro busca o gelo e o refrigerante, outro passa no mercado. No final do evento ou do mês, ninguém lembra quanto cada um colocou.',
+  },
+  {
+    icon: Lock,
+    title: 'Mistura entre dinheiro pessoal e dinheiro do grupo',
+    description:
+      'Anotar tudo no mesmo bloco ou na mesma planilha mistura suas compras pessoais com despesas da casa ou da festa, tirando sua privacidade e clareza.',
   },
   {
     icon: FileSpreadsheet,
-    title: 'Planilhas complexas que ninguém atualiza',
+    title: 'Notinhas amassadas e planilhas que ninguém abre',
     description:
-      'Fórmulas difíceis e anotações manuais no computador fazem a família abandonar o controle financeiro já na primeira semana.',
+      'Cupom fiscal some da carteira, planilha no computador trava no celular e os lançamentos ficam atrasados logo na primeira semana.',
   },
   {
     icon: AlertTriangle,
-    title: 'Orçamento estourando sem aviso prévio',
+    title: 'Orçamento estourando na hora de fechar a conta',
     description:
-      'Sem um limite acompanhado em tempo real, os alertas só aparecem quando o saldo já ficou negativo e os sonhos são adiados.',
+      'Sem acompanhar o limite em tempo real, o grupo só descobre que passou da conta quando o evento acabou ou o saldo já ficou no vermelho.',
   },
 ];
 
 const ADVANTAGES = [
   {
     icon: Users,
-    badge: 'Multi-usuário',
-    title: 'Carteira Individual + Grupos Familiares',
+    badge: 'Multi-espaço',
+    title: 'Carteira Individual + Vários Grupos e Categorias',
     description:
-      'Sua conta pessoal permanece 100% privada enquanto você alterna com um toque para o orçamento compartilhado da família.',
+      'Alterne em um toque entre sua conta privada e grupos de família, churrasco, festa americana ou viagem — cada espaço com suas próprias categorias.',
+  },
+  {
+    icon: Camera,
+    badge: 'Zero digitação',
+    title: 'Câmera com IA + Comprovante Sempre Salvo',
+    description:
+      'Fotografe a notinha na saída do mercado: a IA preenche local, valor e data automaticamente e guarda a foto com segurança vinculada ao lançamento.',
+  },
+  {
+    icon: Landmark,
+    badge: 'Bancos BR',
+    title: 'Conciliação de Extratos e Faturas de Cartão',
+    description:
+      'Importe OFX, CSV ou PDF do Nubank, C6 Bank, Itaú, Banco do Brasil e outros bancos para identificar a conta e conciliar receitas e despesas do mês.',
   },
   {
     icon: Gauge,
     badge: 'Clareza imediata',
     title: 'Semáforo de Realidade Financeira',
     description:
-      'Indicador visual simples (Saudável, Atenção >75% e Crítico) para toda a família enxergar o limite do mês antes de exagerar.',
+      'Indicador visual (Saudável, Atenção >75% e Crítico) para você e seu grupo enxergarem na hora se os gastos cabem no orçamento combinado.',
   },
   {
-    icon: Zap,
-    badge: 'Mobile-First',
-    title: 'Lançamento rápido com uma mão',
+    icon: CalendarClock,
+    badge: 'Planejamento',
+    title: 'Financiamentos, Parcelas e Programações',
     description:
-      'Botão central "+" pensado para o celular: registre uma despesa em segundos e decida se deseja refleti-la no grupo familiar.',
+      'Acompanhe parcelas de compras, financiamentos, contas recorrentes e recebimentos programados sem perder nenhum vencimento.',
   },
   {
     icon: ShieldCheck,
-    badge: 'Privacidade e Controle',
-    title: 'Permissões por integrante',
-    description:
-      'O administrador convida por código ou WhatsApp e define quem pode visualizar o saldo consolidado e todas as despesas do grupo.',
-  },
-  {
-    icon: Eye,
     badge: 'Transparência',
-    title: 'Feed familiar com autoria clara',
+    title: 'Permissões, Autoria Clara e Metas Juntas',
     description:
-      'No grupo, cada lançamento mostra quem registrou, categoria, data e valor em Real (R$), evitando dúvidas e cobranças.',
-  },
-  {
-    icon: Target,
-    badge: 'Objetivos juntos',
-    title: 'Metas compartilhadas em tempo real',
-    description:
-      'Crie metas da família (viagem, reserva de emergência) onde todos acompanham o progresso e contribuem diretamente.',
+      'Convide por código ou WhatsApp, defina quem vê o saldo consolidado, confira quem lançou cada gasto e junte dinheiro em metas compartilhadas.',
   },
 ];
 
 const STEPS = [
   {
     step: '01',
-    title: 'Crie sua conta individual',
-    description: 'Cadastre-se em segundos para ter seu espaço pessoal 100% privado.',
+    title: 'Crie sua conta pessoal privada',
+    description:
+      'Cadastre-se em segundos. Seu espaço individual, seus bancos e suas categorias pessoais ficam 100% protegidos só para você.',
   },
   {
     step: '02',
-    title: 'Monte ou entre em um grupo',
-    description: 'Envie o código ou link no WhatsApp da família para conectar cônjuge, filhos ou pais.',
+    title: 'Abra grupos p/ casa, festa ou churrasco',
+    description:
+      'Crie quantos grupos quiser e envie o código ou link no WhatsApp para conectar família, amigos do churrasco, festa americana ou equipe do evento.',
   },
   {
     step: '03',
-    title: 'Acompanhe o Semáforo e realize metas',
-    description: 'Registre lançamentos rápidos e conquiste objetivos juntos sem estourar o mês.',
+    title: 'Lance pela foto, concilie e acompanhe ao vivo',
+    description:
+      'Registre gastos tirando foto da notinha, importe extratos bancários e acompanhe o Semáforo e o rateio com transparência total.',
   },
 ];
 
@@ -201,7 +271,7 @@ export function AuthScreen() {
                 FamiCash
               </span>
               <span className="text-[10px] text-emerald-200/75 font-medium">
-                Finanças Pessoais e Familiares
+                Finanças Pessoais, Familiares e de Grupos
               </span>
             </div>
           </div>
@@ -232,18 +302,19 @@ export function AuthScreen() {
           <div className="lg:col-span-7 space-y-5 lg:pt-4">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-xs font-semibold">
               <Smartphone className="w-3.5 h-3.5" />
-              <span>PWA Mobile-First • 100% em Português (R$)</span>
+              <span>Para Casa, Churrasco, Festa Americana e Qualquer Grupo • R$</span>
             </div>
 
             <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-[1.15]">
-              Organizar o dinheiro da família não precisa ser uma briga no fim do mês.
+              Do orçamento da casa ao churrasco da galera: dinheiro em grupo sem climão e sem planilha.
             </h1>
 
             <p className="text-sm sm:text-base text-emerald-100/85 leading-relaxed max-w-xl">
-              No dia a dia, gastos picados, falta de transparência e planilhas complicadas fazem o
-              orçamento familiar sair do trilho. O <strong>FamiCash</strong> une{' '}
-              <strong>finanças pessoais privadas</strong> e <strong>grupos familiares</strong> em
-              um só aplicativo simples de usar no celular.
+              Organize as contas da família, rache a carne do churrasco, monte uma festa americana,
+              planeje a viagem com os amigos ou controle o caixa de qualquer evento. O{' '}
+              <strong>FamiCash</strong> mantém sua <strong>carteira pessoal 100% privada</strong> e
+              cria grupos compartilhados em segundos — com foto da notinha por IA, conciliação
+              bancária e transparência total.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
@@ -253,20 +324,20 @@ export function AuthScreen() {
               </div>
               <div className="flex items-center gap-2 bg-white/10 border border-white/10 rounded-2xl px-3.5 py-2.5 text-xs">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-                <span>Semáforo de gastos do mês</span>
+                <span>Foto da notinha com IA + comprovante salvo</span>
               </div>
               <div className="flex items-center gap-2 bg-white/10 border border-white/10 rounded-2xl px-3.5 py-2.5 text-xs">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-                <span>Metas em família com convite</span>
+                <span>Grupos p/ Família, Festas, Churrascos & Eventos</span>
               </div>
             </div>
 
             <div className="pt-1">
               <a
-                href="#dificuldades"
+                href="#casos-de-uso"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors"
               >
-                <span>Entenda os desafios e as vantagens do FamiCash</span>
+                <span>Veja onde o FamiCash brilha na prática</span>
                 <ArrowDown className="w-3.5 h-3.5" />
               </a>
             </div>
@@ -278,7 +349,7 @@ export function AuthScreen() {
               <div className="mb-3 bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 rounded-2xl p-3.5 flex items-center gap-3">
                 <Users className="w-5 h-5 text-emerald-300 shrink-0" />
                 <div className="text-xs leading-relaxed">
-                  <p className="font-semibold text-white">Convite familiar detectado!</p>
+                  <p className="font-semibold text-white">Convite de grupo detectado!</p>
                   <p>
                     Entre ou crie sua conta para ingressar no grupo com o código{' '}
                     <span className="font-mono font-bold text-emerald-200">
@@ -304,7 +375,7 @@ export function AuthScreen() {
                     ? 'Cadastro simples apenas com seu e-mail e senha.'
                     : tab === 'recover'
                     ? 'Enviaremos uma senha temporária para você entrar e definir sua nova senha.'
-                    : 'Seu espaço individual e seus grupos familiares no mesmo lugar.'}
+                    : 'Sua carteira privada e seus grupos (família, festas, churrascos e eventos) no mesmo lugar.'}
                 </p>
               </div>
 
@@ -462,18 +533,51 @@ export function AuthScreen() {
         </div>
       </section>
 
-      {/* Section 1: Difficulties of Personal & Family Financial Control */}
-      <section id="dificuldades" className="max-w-5xl mx-auto px-4 py-12 space-y-6 scroll-mt-16">
+      {/* Section 1: Creative Group Use Cases */}
+      <section id="casos-de-uso" className="max-w-5xl mx-auto px-4 pt-12 pb-6 space-y-6 scroll-mt-16">
+        <div className="max-w-2xl space-y-2">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold uppercase tracking-wider">
+            Para qualquer ocasião
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            Um app, infinitos grupos — da casa ao rolê
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Cada grupo tem seu próprio feed, orçamento, categorias personalizadas, metas e integrantes.
+            Organize a família e os eventos da turma sem misturar nada.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {USE_CASES.map(({ icon: Icon, tag, title, description, cardClass, iconClass, tagClass }) => (
+            <div key={title} className={`rounded-3xl border p-5 space-y-3 shadow-xs ${cardClass}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-xs ${iconClass}`}>
+                  <Icon className="w-5 h-5" />
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${tagClass}`}>
+                  {tag}
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-slate-900">{title}</h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{description}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Section 2: Difficulties of Personal & Group Financial Control */}
+      <section id="dificuldades" className="max-w-5xl mx-auto px-4 py-10 space-y-6 scroll-mt-16">
         <div className="max-w-2xl space-y-2">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold uppercase tracking-wider">
             O problema real
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Por que controlar as finanças em família costuma ser tão difícil?
+            Por que dividir contas em grupo quase sempre dá dor de cabeça?
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Controlar o próprio dinheiro já exige disciplina — quando envolve mais pessoas na mesma
-            casa, os desafios se multiplicam.
+            Seja nas despesas da casa, na festa americana ou no churrasco do fim de semana, depender de
+            memória, prints no WhatsApp ou planilhas faz todo mundo perder o controle.
           </p>
         </div>
 
@@ -493,7 +597,7 @@ export function AuthScreen() {
         </div>
       </section>
 
-      {/* Section 2: Advantages of FamiCash */}
+      {/* Section 3: Advantages of FamiCash */}
       <section className="bg-white border-y border-slate-200/80 py-12 px-4">
         <div className="max-w-5xl mx-auto space-y-6">
           <div className="max-w-2xl space-y-2">
@@ -501,11 +605,11 @@ export function AuthScreen() {
               A solução FamiCash
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              As vantagens de organizar sua vida e sua família no FamiCash
+              Tudo o que o FamiCash faz por você e pelo seu grupo
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Cada recurso foi desenhado para dar tranquilidade financeira sem invadir a privacidade
-              de ninguém.
+              Recursos completos de finanças pessoais, familiares e eventos no celular — com isolamento
+              total entre usuários e grupos.
             </p>
           </div>
 
@@ -558,10 +662,10 @@ export function AuthScreen() {
         <div className="rounded-3xl bg-gradient-to-r from-emerald-900 to-slate-900 text-white p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
           <div className="space-y-1">
             <h3 className="text-lg sm:text-xl font-extrabold">
-              Pronto para dar clareza ao dinheiro da sua casa?
+              Pronto para organizar sua casa, seu próximo churrasco ou festa em grupo?
             </h3>
             <p className="text-xs sm:text-sm text-emerald-100/80">
-              Crie sua conta individual agora ou explore a Família Silva no modo demonstração.
+              Crie sua conta gratuita agora ou teste todas as telas no modo demonstração.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">

@@ -14,6 +14,7 @@ export interface Profile {
   monthly_budget_limit: number;
   is_super_admin?: boolean;
   must_change_password?: boolean;
+  hidden_category_ids?: string[];
   created_at: string;
 }
 
@@ -37,6 +38,7 @@ export interface FamilyGroup {
   invite_code: string;
   owner_id: string;
   monthly_budget_limit: number;
+  hidden_category_ids?: string[];
   created_at: string;
 }
 

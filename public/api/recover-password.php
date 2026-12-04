@@ -270,7 +270,7 @@ try {
         http_response_code(200);
         echo json_encode([
             'ok' => true,
-            'message' => 'Se este e-mail estiver cadastrado no FamiCash, enviamos uma senha temporária em instantes.',
+            'message' => 'Se este e-mail estiver cadastrado no FamiCash, enviamos uma senha temporária em instantes. Use-a para entrar e cadastrar sua nova senha.',
         ]);
         exit;
     }
@@ -359,7 +359,7 @@ HTML;
     http_response_code(200);
     echo json_encode([
         'ok' => true,
-        'message' => 'Enviamos uma senha temporária para o seu e-mail. Use-a para entrar e cadastrar sua nova senha.',
+        'message' => 'Se este e-mail estiver cadastrado no FamiCash, enviamos uma senha temporária em instantes. Use-a para entrar e cadastrar sua nova senha.',
     ]);
 } catch (Throwable $e) {
     error_log('FamiCash recover-password error: ' . $e->getMessage());

@@ -1,7 +1,7 @@
 {
-  "name": "FamiCash — Finanças Pessoais e Familiares",
+  "name": "FamiCash — Finanças Pessoais, Familiares e de Grupos",
   "short_name": "FamiCash",
-  "description": "Controle financeiro pessoal e familiar multi-usuário com privacidade, termômetro de realidade e metas compartilhadas.",
+  "description": "Controle financeiro pessoal, familiar e de grupos (festas, churrascos, viagens e eventos) com IA e conciliação bancária.",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",

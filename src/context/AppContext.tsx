@@ -22,6 +22,7 @@ import type {
   StatementFileFormat,
   Transaction,
   TransactionInput,
+  TransactionType,
   TransactionWithRelations,
   UserGroupMembership,
   Workspace,
@@ -78,6 +79,8 @@ interface AppContextValue {
   period: MonthPeriod;
   members: FamilyMemberWithProfile[];
   categories: Category[];
+  allWorkspaceCategories: Category[];
+  hiddenCategoryIds: string[];
   transactions: TransactionWithRelations[];
   goals: GoalWithContributions[];
   bankAccounts: BankAccount[];
@@ -122,6 +125,9 @@ interface AppContextValue {
   regenerateInviteCode: (groupId: string) => Promise<string>;
   toggleMemberBalanceVisibility: (memberId: string, canView: boolean) => Promise<void>;
   removeGroupMember: (memberId: string, isSelf?: boolean) => Promise<void>;
+  addCategory: (name: string, type: TransactionType, icon: string) => Promise<Category>;
+  removeCategory: (category: Category) => Promise<void>;
+  restoreDefaultCategory: (categoryId: string) => Promise<void>;
   addTransaction: (
     input: TransactionInput,
     alsoShareGroupId?: string | null,
@@ -204,7 +210,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [period, setPeriod] = useState<MonthPeriod>(getCurrentMonthPeriod);
 
   const [members, setMembers] = useState<FamilyMemberWithProfile[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [rawCategories, setRawCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
   const [goals, setGoals] = useState<GoalWithContributions[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -241,6 +247,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { type: 'group', group: found.group, membership: found.membership };
   }, [selectedGroupId, groups]);
 
+  const hiddenCategoryIds = useMemo(
+    () =>
+      workspace.type === 'group'
+        ? workspace.group.hidden_category_ids ?? []
+        : profile?.hidden_category_ids ?? [],
+    [workspace, profile]
+  );
+
+  const categories = useMemo(() => {
+    if (hiddenCategoryIds.length === 0) return rawCategories;
+    const hiddenSet = new Set(hiddenCategoryIds);
+    return rawCategories.filter((cat) => !hiddenSet.has(cat.id));
+  }, [rawCategories, hiddenCategoryIds]);
+
   const isSuperAdmin = Boolean(profile?.is_super_admin);
   const mustChangePassword = Boolean(profile?.must_change_password);
   const isGroupAdmin =
@@ -273,7 +293,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setGroups([]);
         setMembers([]);
-        setCategories([]);
+        setRawCategories([]);
         setTransactions([]);
         setGoals([]);
         setBankAccounts([]);
@@ -332,7 +352,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         service.getBankStatements(user.id, groupId),
         service.getScheduledItems(user.id, groupId),
       ]);
-      setCategories(loadedCategories);
+      setRawCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
@@ -459,7 +479,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setGroups([]);
     setMembers([]);
-    setCategories([]);
+    setRawCategories([]);
     setTransactions([]);
     setGoals([]);
     setBankAccounts([]);
@@ -661,6 +681,82 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [service, user, setWorkspaceToPersonal, showToast]
+  );
+
+  const addCategory = useCallback(
+    async (name: string, type: TransactionType, icon: string): Promise<Category> => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const cleanName = name.trim();
+      if (!cleanName) throw new Error('Informe o nome da categoria.');
+      const duplicate = categories.some(
+        (c) => c.type === type && c.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (duplicate) {
+        throw new Error('Já existe uma categoria com esse nome neste espaço.');
+      }
+      const groupId = workspace.type === 'group' ? workspace.group.id : null;
+      const created = await service.createCategory(user.id, groupId, cleanName, type, icon || 'tag');
+      setRawCategories((prev) =>
+        [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+      );
+      showToast(`Categoria "${created.name}" adicionada!`);
+      return created;
+    },
+    [user, workspace, categories, service, showToast]
+  );
+
+  const removeCategory = useCallback(
+    async (category: Category): Promise<void> => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const groupId = workspace.type === 'group' ? workspace.group.id : null;
+      const isGlobalDefault = category.group_id === null && category.user_id === null;
+
+      if (isGlobalDefault) {
+        const nextHidden = Array.from(new Set([...hiddenCategoryIds, category.id]));
+        const saved = await service.updateHiddenCategories(user.id, groupId, nextHidden);
+        if (groupId) {
+          setGroups((prev) =>
+            prev.map((item) =>
+              item.group.id === groupId
+                ? { ...item, group: { ...item.group, hidden_category_ids: saved } }
+                : item
+            )
+          );
+        } else {
+          setProfile((prev) => (prev ? { ...prev, hidden_category_ids: saved } : prev));
+        }
+        showToast(`Categoria "${category.name}" removida deste espaço.`);
+        return;
+      }
+
+      await service.deleteCategory(category.id);
+      setRawCategories((prev) => prev.filter((c) => c.id !== category.id));
+      await refreshWorkspaceData();
+      showToast(`Categoria "${category.name}" excluída.`);
+    },
+    [user, workspace, hiddenCategoryIds, service, refreshWorkspaceData, showToast]
+  );
+
+  const restoreDefaultCategory = useCallback(
+    async (categoryId: string): Promise<void> => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const groupId = workspace.type === 'group' ? workspace.group.id : null;
+      const nextHidden = hiddenCategoryIds.filter((id) => id !== categoryId);
+      const saved = await service.updateHiddenCategories(user.id, groupId, nextHidden);
+      if (groupId) {
+        setGroups((prev) =>
+          prev.map((item) =>
+            item.group.id === groupId
+              ? { ...item, group: { ...item.group, hidden_category_ids: saved } }
+              : item
+          )
+        );
+      } else {
+        setProfile((prev) => (prev ? { ...prev, hidden_category_ids: saved } : prev));
+      }
+      showToast('Categoria padrão restaurada!');
+    },
+    [user, workspace, hiddenCategoryIds, service, showToast]
   );
 
   const addTransaction = useCallback(
@@ -1156,6 +1252,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     period,
     members,
     categories,
+    allWorkspaceCategories: rawCategories,
+    hiddenCategoryIds,
     transactions,
     goals,
     bankAccounts,
@@ -1195,6 +1293,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
     removeGroupMember,
+    addCategory,
+    removeCategory,
+    restoreDefaultCategory,
     addTransaction,
     editTransaction,
     removeTransaction,

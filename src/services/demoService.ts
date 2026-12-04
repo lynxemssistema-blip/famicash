@@ -957,6 +957,38 @@ export const demoService: DataService = {
     return { ...cat };
   },
 
+  async deleteCategory(categoryId: string): Promise<void> {
+    const store = loadStore();
+    store.categories = store.categories.filter((c) => c.id !== categoryId);
+    store.transactions = store.transactions.map((t) =>
+      t.category_id === categoryId ? { ...t, category_id: null } : t
+    );
+    store.scheduledItems = store.scheduledItems.map((s) =>
+      s.category_id === categoryId ? { ...s, category_id: null } : s
+    );
+    saveStore(store);
+  },
+
+  async updateHiddenCategories(
+    userId: string,
+    groupId: string | null,
+    hiddenIds: string[]
+  ): Promise<string[]> {
+    const clean = Array.from(new Set(hiddenIds.map((id) => id.trim()).filter(Boolean)));
+    const store = loadStore();
+    if (groupId) {
+      store.groups = store.groups.map((g) =>
+        g.id === groupId ? { ...g, hidden_category_ids: clean } : g
+      );
+    } else {
+      store.profiles = store.profiles.map((p) =>
+        p.id === userId ? { ...p, hidden_category_ids: clean } : p
+      );
+    }
+    saveStore(store);
+    return clean;
+  },
+
   async getTransactions(
     userId: string,
     groupId: string | null,

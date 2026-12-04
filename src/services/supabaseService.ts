@@ -3,6 +3,40 @@ import { supabase } from '../lib/supabase';
 
 const receiptUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const RECEIPT_CACHE_TTL_MS = 50 * 60 * 1000;
+const HIDDEN_CATEGORIES_STORAGE_KEY = 'famicash_hidden_cats_v1';
+
+function readScopedHiddenCategories(userId: string, groupId: string | null): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_CATEGORIES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, string[]>;
+    const key = groupId ? `group:${groupId}` : `personal:${userId}`;
+    return Array.isArray(parsed[key]) ? Array.from(new Set(parsed[key].map(String))) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeScopedHiddenCategories(userId: string, groupId: string | null, ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_CATEGORIES_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    const key = groupId ? `group:${groupId}` : `personal:${userId}`;
+    parsed[key] = ids;
+    window.localStorage.setItem(HIDDEN_CATEGORIES_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function resolveHiddenCategoryIds(value: unknown, userId: string, groupId: string | null): string[] {
+  if (Array.isArray(value)) {
+    return Array.from(new Set(value.map(String)));
+  }
+  return readScopedHiddenCategories(userId, groupId);
+}
 import type {
   AuditLog,
   BankAccount,
@@ -251,6 +285,7 @@ export const supabaseService: DataService = {
     return {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
     };
   },
 
@@ -283,6 +318,7 @@ export const supabaseService: DataService = {
     return {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
     };
   },
 
@@ -298,6 +334,7 @@ export const supabaseService: DataService = {
     return {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, userId, null),
     };
   },
 
@@ -318,6 +355,11 @@ export const supabaseService: DataService = {
       const group: FamilyGroup = {
         ...(rawGroup as FamilyGroup),
         monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+        hidden_category_ids: resolveHiddenCategoryIds(
+          (rawGroup as Record<string, unknown>).hidden_category_ids,
+          userId,
+          String(rawGroup.id)
+        ),
       };
       const existing = memberMap.get(group.id);
       const membership: FamilyMember = existing ?? {
@@ -342,6 +384,11 @@ export const supabaseService: DataService = {
     return (data ?? []).map((p) => ({
       ...(p as Profile),
       monthly_budget_limit: Number(p.monthly_budget_limit ?? 0),
+      hidden_category_ids: resolveHiddenCategoryIds(
+        (p as Record<string, unknown>).hidden_category_ids,
+        String(p.id),
+        null
+      ),
     }));
   },
 
@@ -396,6 +443,11 @@ export const supabaseService: DataService = {
         const group: FamilyGroup = {
           ...rawGroup,
           monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+          hidden_category_ids: resolveHiddenCategoryIds(
+            (rawGroup as unknown as Record<string, unknown>).hidden_category_ids,
+            userId,
+            String(rawGroup.id)
+          ),
         };
         return { group, membership };
       });
@@ -426,7 +478,11 @@ export const supabaseService: DataService = {
     if (memberError) throw translateError(memberError, 'Grupo criado, mas erro ao carregar permissão.');
 
     return {
-      group: { ...group, monthly_budget_limit: Number(group.monthly_budget_limit ?? 0) },
+      group: {
+        ...group,
+        monthly_budget_limit: Number(group.monthly_budget_limit ?? 0),
+        hidden_category_ids: resolveHiddenCategoryIds(group.hidden_category_ids, userId, String(group.id)),
+      },
       membership,
     };
   },
@@ -452,6 +508,7 @@ export const supabaseService: DataService = {
     return {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, '', String(data.id)),
     };
   },
 
@@ -542,6 +599,41 @@ export const supabaseService: DataService = {
       .single();
     if (error) throw translateError(error, 'Erro ao criar categoria.');
     return data as Category;
+  },
+
+  async deleteCategory(categoryId: string): Promise<void> {
+    const client = requireClient();
+    const { error } = await client.from('categories').delete().eq('id', categoryId);
+    if (error) throw translateError(error, 'Erro ao excluir categoria.');
+  },
+
+  async updateHiddenCategories(
+    userId: string,
+    groupId: string | null,
+    hiddenIds: string[]
+  ): Promise<string[]> {
+    const clean = Array.from(new Set(hiddenIds.map((id) => id.trim()).filter(Boolean)));
+    writeScopedHiddenCategories(userId, groupId, clean);
+
+    const client = requireClient();
+    const table = groupId ? 'family_groups' : 'profiles';
+    const targetId = groupId ?? userId;
+    const { error } = await client
+      .from(table)
+      .update({ hidden_category_ids: clean })
+      .eq('id', targetId);
+
+    if (error) {
+      const code = (error as { code?: string }).code ?? '';
+      const msg = error.message ?? '';
+      const isMissingCol =
+        code === '42703' || code === 'PGRST204' || msg.includes('hidden_category_ids');
+      if (!isMissingCol) {
+        throw translateError(error, 'Erro ao salvar preferências de categorias.');
+      }
+    }
+
+    return clean;
   },
 
   async getTransactions(

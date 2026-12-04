@@ -7,6 +7,7 @@ import {
   Lock,
   Maximize2,
   Paperclip,
+  Plus,
   Share2,
   Sparkles,
   Trash2,
@@ -18,7 +19,7 @@ import { formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format'
 import { compressReceiptImage } from '../lib/imageCompress';
 import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
 import type { TransactionType, TransactionWithRelations } from '../types/database';
-import { CategoryIcon } from './CategoryIcon';
+import { CATEGORY_ICON_OPTIONS, CategoryIcon } from './CategoryIcon';
 import { ReceiptViewerModal } from './ReceiptViewerModal';
 
 interface QuickTransactionModalProps {
@@ -49,6 +50,7 @@ export function QuickTransactionModal({
     addTransaction,
     editTransaction,
     removeTransaction,
+    addCategory,
     getReceiptUrl,
     showToast,
   } = useApp();
@@ -61,6 +63,10 @@ export function QuickTransactionModal({
   const [amountRaw, setAmountRaw] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState<string>('');
+  const [showNewCategory, setShowNewCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryIcon, setNewCategoryIcon] = useState('flame');
+  const [creatingCategory, setCreatingCategory] = useState(false);
   const [bankAccountId, setBankAccountId] = useState<string>('');
   const [date, setDate] = useState(getTodayISO());
   const [submitting, setSubmitting] = useState(false);
@@ -842,7 +848,84 @@ export function QuickTransactionModal({
 
           {/* 5. Category Icon Grid */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-slate-700">Categoria</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-slate-700">Categoria</label>
+              {canModify &&
+                (destination === 'personal'
+                  ? workspace.type === 'personal'
+                  : workspace.type === 'group' &&
+                    selectedGroupId === workspace.group.id &&
+                    (isGroupAdmin || isSuperAdmin)) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCategory((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{showNewCategory ? 'Fechar' : 'Nova categoria'}</span>
+                  </button>
+                )}
+            </div>
+
+            {showNewCategory && (
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 space-y-2">
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    maxLength={32}
+                    placeholder="Nome (ex.: Carnes, Bebidas, Ingresso...)"
+                    className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingCategory}
+                    onClick={async () => {
+                      if (!newCategoryName.trim()) {
+                        showToast('Digite o nome da nova categoria.', 'error');
+                        return;
+                      }
+                      setCreatingCategory(true);
+                      try {
+                        const created = await addCategory(newCategoryName.trim(), type, newCategoryIcon);
+                        setCategoryId(created.id);
+                        setNewCategoryName('');
+                        setShowNewCategory(false);
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Erro ao criar categoria.',
+                          'error'
+                        );
+                      } finally {
+                        setCreatingCategory(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
+                  >
+                    {creatingCategory ? '...' : 'Criar'}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  {CATEGORY_ICON_OPTIONS.slice(0, 14).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.label}
+                      onClick={() => setNewCategoryIcon(opt.id)}
+                      className={`p-1.5 rounded-lg border shrink-0 ${
+                        newCategoryIcon === opt.id
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-500'
+                      }`}
+                    >
+                      <CategoryIcon name={opt.id} className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
               {filteredCategories.map((cat) => {
                 const selected = categoryId === cat.id;

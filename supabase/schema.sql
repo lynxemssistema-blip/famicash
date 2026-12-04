@@ -18,6 +18,7 @@ create table if not exists public.profiles (
   monthly_budget_limit numeric(10,2) not null default 0 check (monthly_budget_limit >= 0),
   is_super_admin boolean not null default false,
   must_change_password boolean not null default false,
+  hidden_category_ids text[] not null default '{}',
   created_at timestamptz not null default now()
 );
 
@@ -26,6 +27,9 @@ alter table public.profiles
 
 alter table public.profiles
   add column if not exists must_change_password boolean not null default false;
+
+alter table public.profiles
+  add column if not exists hidden_category_ids text[] not null default '{}';
 
 -- 1.2. Função auxiliar para gerar código de convite único (ex: FAM-8492)
 create or replace function public.generate_invite_code()
@@ -63,8 +67,12 @@ create table if not exists public.family_groups (
   invite_code text unique not null default public.generate_invite_code(),
   owner_id uuid not null references public.profiles(id) on delete cascade,
   monthly_budget_limit numeric(10,2) not null default 0 check (monthly_budget_limit >= 0),
+  hidden_category_ids text[] not null default '{}',
   created_at timestamptz not null default now()
 );
+
+alter table public.family_groups
+  add column if not exists hidden_category_ids text[] not null default '{}';
 
 -- 1.4. Membros da Família (Pivô N:N)
 create table if not exists public.family_members (
@@ -306,6 +314,21 @@ as $$
     );
 $$;
 
+create or replace function public.is_group_owner(p_group_id uuid, p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.family_groups fg
+    where fg.id = p_group_id
+      and fg.owner_id = p_user_id
+  );
+$$;
+
 create or replace function public.is_group_admin(p_group_id uuid)
 returns boolean
 language sql
@@ -534,6 +557,176 @@ drop trigger if exists protect_scheduled_items_owner on public.scheduled_items;
 create trigger protect_scheduled_items_owner
   before update on public.scheduled_items
   for each row execute function public.protect_immutable_owner();
+
+-- 3.5c. Proteção contra transferência de propriedade de grupo e integridade de espaço em FKs
+create or replace function public.protect_immutable_group_owner()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.owner_id is distinct from old.owner_id then
+    if current_user not in ('postgres', 'supabase_admin', 'service_role')
+       and not public.is_super_admin() then
+      raise exception 'Não é permitido transferir a propriedade do grupo familiar.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_family_groups_owner on public.family_groups;
+create trigger protect_family_groups_owner
+  before update on public.family_groups
+  for each row execute function public.protect_immutable_group_owner();
+
+create or replace function public.enforce_transaction_scope_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.bank_account_id is not null then
+    if not exists (
+      select 1
+      from public.bank_accounts ba
+      where ba.id = new.bank_account_id
+        and (
+          (new.group_id is null and ba.group_id is null and ba.user_id = new.user_id)
+          or (new.group_id is not null and ba.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  if new.bank_statement_id is not null then
+    if not exists (
+      select 1
+      from public.bank_statements bs
+      where bs.id = new.bank_statement_id
+        and (
+          (new.group_id is null and bs.group_id is null and bs.user_id = new.user_id)
+          or (new.group_id is not null and bs.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  if new.scheduled_item_id is not null then
+    if not exists (
+      select 1
+      from public.scheduled_items si
+      where si.id = new.scheduled_item_id
+        and (
+          (new.group_id is null and si.group_id is null and si.user_id = new.user_id)
+          or (new.group_id is not null and si.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  if new.category_id is not null then
+    if not exists (
+      select 1
+      from public.categories c
+      where c.id = new.category_id
+        and (
+          (c.group_id is null and c.user_id is null)
+          or (new.group_id is null and c.group_id is null and c.user_id = new.user_id)
+          or (new.group_id is not null and c.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists enforce_transactions_scope on public.transactions;
+create trigger enforce_transactions_scope
+  before insert or update on public.transactions
+  for each row execute function public.enforce_transaction_scope_integrity();
+
+create or replace function public.enforce_bank_statement_scope_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.bank_account_id is not null then
+    if not exists (
+      select 1
+      from public.bank_accounts ba
+      where ba.id = new.bank_account_id
+        and (
+          (new.group_id is null and ba.group_id is null and ba.user_id = new.user_id)
+          or (new.group_id is not null and ba.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists enforce_bank_statements_scope on public.bank_statements;
+create trigger enforce_bank_statements_scope
+  before insert or update on public.bank_statements
+  for each row execute function public.enforce_bank_statement_scope_integrity();
+
+create or replace function public.enforce_scheduled_item_scope_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.bank_account_id is not null then
+    if not exists (
+      select 1
+      from public.bank_accounts ba
+      where ba.id = new.bank_account_id
+        and (
+          (new.group_id is null and ba.group_id is null and ba.user_id = new.user_id)
+          or (new.group_id is not null and ba.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  if new.category_id is not null then
+    if not exists (
+      select 1
+      from public.categories c
+      where c.id = new.category_id
+        and (
+          (c.group_id is null and c.user_id is null)
+          or (new.group_id is null and c.group_id is null and c.user_id = new.user_id)
+          or (new.group_id is not null and c.group_id = new.group_id)
+        )
+    ) then
+      raise exception 'Referência inválida: o registro vinculado não pertence a este espaço.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists enforce_scheduled_items_scope on public.scheduled_items;
+create trigger enforce_scheduled_items_scope
+  before insert or update on public.scheduled_items
+  for each row execute function public.enforce_scheduled_item_scope_integrity();
 
 -- 3.6. Auditoria Automática para alterações em tabelas principais
 create or replace function public.audit_table_changes()
@@ -774,6 +967,15 @@ begin
       into v_actor_email, v_actor_name
       from public.profiles p
       where p.id = v_actor_id;
+    if not found then
+      v_actor_id := null;
+    end if;
+  end if;
+
+  if v_group_id is not null then
+    if not exists (select 1 from public.family_groups fg where fg.id = v_group_id) then
+      v_group_id := null;
+    end if;
   end if;
 
   insert into public.audit_logs (
@@ -987,9 +1189,14 @@ drop policy if exists "family_members_delete" on public.family_members;
 create policy "family_members_delete" on public.family_members
   for delete to authenticated
   using (
-    public.is_group_admin(group_id)
-    or user_id = (select auth.uid())
-    or public.is_super_admin()
+    public.is_super_admin()
+    or (
+      not public.is_group_owner(group_id, user_id)
+      and (
+        public.is_group_admin(group_id)
+        or user_id = (select auth.uid())
+      )
+    )
   );
 
 -- 5.4. Policies: categories
@@ -1069,15 +1276,19 @@ create policy "transactions_update" on public.transactions
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   )
   with check (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
     or (
       group_id is not null
-      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
       and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
     )
   );
 
@@ -1087,7 +1298,11 @@ create policy "transactions_delete" on public.transactions
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   );
 
 -- 5.6. Policies: goals
@@ -1173,13 +1388,18 @@ create policy "goal_contributions_delete" on public.goal_contributions
   for delete to authenticated
   using (
     public.is_super_admin()
-    or user_id = (select auth.uid())
     or exists (
       select 1
       from public.goals g
       where g.id = goal_id
-        and g.group_id is not null
-        and public.is_group_admin(g.group_id)
+        and (
+          (g.group_id is null and g.user_id = (select auth.uid()))
+          or (
+            g.group_id is not null
+            and public.is_group_member(g.group_id)
+            and (goal_contributions.user_id = (select auth.uid()) or public.is_group_admin(g.group_id))
+          )
+        )
     )
   );
 
@@ -1198,7 +1418,13 @@ create policy "audit_logs_insert" on public.audit_logs
   for insert to authenticated
   with check (
     (select auth.uid()) is not null
-    and (user_id = (select auth.uid()) or public.is_super_admin())
+    and (
+      public.is_super_admin()
+      or (
+        user_id = (select auth.uid())
+        and (group_id is null or public.is_group_member(group_id))
+      )
+    )
   );
 
 -- 5.8b. Policies: bank_statements
@@ -1235,15 +1461,19 @@ create policy "bank_statements_update" on public.bank_statements
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   )
   with check (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
     or (
       group_id is not null
-      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
       and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
     )
   );
 
@@ -1253,7 +1483,11 @@ create policy "bank_statements_delete" on public.bank_statements
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   );
 
 -- 5.8c. Policies: bank_accounts
@@ -1290,15 +1524,19 @@ create policy "bank_accounts_update" on public.bank_accounts
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   )
   with check (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
     or (
       group_id is not null
-      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
       and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
     )
   );
 
@@ -1308,7 +1546,11 @@ create policy "bank_accounts_delete" on public.bank_accounts
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   );
 
 -- 5.8d. Policies: scheduled_items
@@ -1345,15 +1587,19 @@ create policy "scheduled_items_update" on public.scheduled_items
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   )
   with check (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
     or (
       group_id is not null
-      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
       and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
     )
   );
 
@@ -1363,7 +1609,11 @@ create policy "scheduled_items_delete" on public.scheduled_items
   using (
     public.is_super_admin()
     or (group_id is null and user_id = (select auth.uid()))
-    or (group_id is not null and (user_id = (select auth.uid()) or public.is_group_admin(group_id)))
+    or (
+      group_id is not null
+      and public.is_group_member(group_id)
+      and (user_id = (select auth.uid()) or public.is_group_admin(group_id))
+    )
   );
 
 -- 5.9. Privilégios mínimos de execução nas funções
@@ -1371,6 +1621,7 @@ revoke execute on function public.generate_invite_code() from public, anon;
 revoke execute on function public.try_parse_uuid(text) from public, anon;
 revoke execute on function public.is_super_admin() from public, anon;
 revoke execute on function public.is_group_member(uuid) from public, anon;
+revoke execute on function public.is_group_owner(uuid, uuid) from public, anon;
 revoke execute on function public.is_group_admin(uuid) from public, anon;
 revoke execute on function public.can_view_group_transactions(uuid) from public, anon;
 revoke execute on function public.shares_group_with(uuid) from public, anon;
@@ -1381,6 +1632,7 @@ grant execute on function public.generate_invite_code() to authenticated, servic
 grant execute on function public.try_parse_uuid(text) to authenticated, service_role;
 grant execute on function public.is_super_admin() to authenticated, service_role;
 grant execute on function public.is_group_member(uuid) to authenticated, service_role;
+grant execute on function public.is_group_owner(uuid, uuid) to authenticated, service_role;
 grant execute on function public.is_group_admin(uuid) to authenticated, service_role;
 grant execute on function public.can_view_group_transactions(uuid) to authenticated, service_role;
 grant execute on function public.shares_group_with(uuid) to authenticated, service_role;

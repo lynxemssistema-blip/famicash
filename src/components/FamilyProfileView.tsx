@@ -26,6 +26,7 @@ import {
 import { getDemoUsers } from '../services/demoService';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
+import { CategoryManagerPanel } from './CategoryManagerPanel';
 
 interface FamilyProfileViewProps {
   onOpenGroupAction: () => void;
@@ -146,7 +147,7 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
               <div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-sky-300">
                   <Users className="w-3.5 h-3.5" />
-                  Grupo Familiar
+                  Grupo Compartilhado
                 </span>
                 <h2 className="text-lg font-extrabold mt-0.5 font-display">{workspace.group.name}</h2>
               </div>
@@ -205,7 +206,7 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
           {/* Group Budget (Admin editable) */}
           <div className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Orçamento Mensal da Família</h3>
+              <h3 className="text-sm font-bold text-slate-900">Orçamento Mensal do Grupo</h3>
               <span className="text-xs font-bold text-emerald-700 tabular-nums">
                 {formatCurrency(workspace.group.monthly_budget_limit)}
               </span>
@@ -343,10 +344,13 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
         </section>
       )}
 
+      {/* CATEGORIES MANAGEMENT (per user or per group) */}
+      <CategoryManagerPanel />
+
       {/* MY GROUPS QUICK LIST */}
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">Meus Grupos Familiares</h3>
+          <h3 className="text-sm font-bold text-slate-900">Meus Grupos</h3>
           <button
             type="button"
             onClick={onOpenGroupAction}
@@ -359,7 +363,7 @@ export function FamilyProfileView({ onOpenGroupAction }: FamilyProfileViewProps)
 
         {groups.length === 0 ? (
           <p className="text-xs text-slate-500">
-            Você ainda não faz parte de nenhum grupo familiar. Crie um ou entre com código de convite.
+            Você ainda não faz parte de nenhum grupo. Crie um para família, churrasco, festa ou viagem, ou entre com código de convite.
           </p>
         ) : (
           <div className="space-y-2">

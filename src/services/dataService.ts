@@ -72,6 +72,8 @@ export interface DataService {
   // Categories
   getCategories(userId: string, groupId: string | null): Promise<Category[]>;
   createCategory(userId: string, groupId: string | null, name: string, type: TransactionType, icon: string): Promise<Category>;
+  deleteCategory(categoryId: string): Promise<void>;
+  updateHiddenCategories(userId: string, groupId: string | null, hiddenIds: string[]): Promise<string[]>;
 
   // Transactions
   getTransactions(userId: string, groupId: string | null, period: MonthPeriod): Promise<TransactionWithRelations[]>;
