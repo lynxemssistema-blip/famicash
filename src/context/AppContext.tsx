@@ -450,6 +450,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         .catch(() => undefined);
     }
     await service.signOut();
+    window.localStorage.removeItem(MODE_STORAGE_KEY);
+    if (isSupabaseConfigured) {
+      setMode('supabase');
+    }
     lastLoadedUserIdRef.current = null;
     setUser(null);
     setProfile(null);
