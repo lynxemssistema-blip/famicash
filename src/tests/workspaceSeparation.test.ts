@@ -131,4 +131,49 @@ describe('multi-account & shared group strict data separation', () => {
     const joinedId = await demoService.joinGroupByCode(otherUser.id, sharedGroup.group.invite_code);
     expect(joinedId).toBe(sharedGroup.group.id);
   });
+
+  it('signals alreadyRegistered on duplicate signUp and lets an existing user join a new invited group without mixing spaces', async () => {
+    const owner = await demoService.signInWithPassword('lucas@familia.demo', '');
+    const newGroup = await demoService.createGroup(owner.id, 'Festa Americana', 1200, 'group');
+
+    const period = { year: 2027, month: 6 };
+    await demoService.createTransaction(owner.id, {
+      group_id: newGroup.group.id,
+      category_id: 'cat-exp-food',
+      type: 'expense',
+      amount: 180,
+      description: 'Bolo Festa Americana',
+      transaction_date: '2027-06-15',
+    });
+
+    // Already-registered user attempts signup form with their existing e-mail
+    const signUpAttempt = await demoService.signUp('maria@familia.demo', 'secret123', 'Maria');
+    expect(signUpAttempt.alreadyRegistered).toBe(true);
+    expect(signUpAttempt.user).toBeNull();
+    expect(signUpAttempt.needsEmailConfirmation).toBe(false);
+
+    // Existing user signs in cleanly and adds the invited group
+    const maria = await demoService.signInWithPassword('maria@familia.demo', 'secret123');
+    await demoService.createTransaction(maria.id, {
+      group_id: null,
+      category_id: 'cat-inc-salary',
+      type: 'income',
+      amount: 4200,
+      description: 'Salário Privado Maria',
+      transaction_date: '2027-06-15',
+    });
+
+    const joinedId = await demoService.joinGroupByCode(maria.id, newGroup.group.invite_code);
+    expect(joinedId).toBe(newGroup.group.id);
+
+    const mariaGroups = await demoService.getUserGroups(maria.id);
+    expect(mariaGroups.map((g) => g.group.name)).toEqual(
+      expect.arrayContaining(['Família Silva', 'Festa Americana'])
+    );
+
+    const mariaPrivateTxs = await demoService.getTransactions(maria.id, null, period);
+    const mariaFestaTxs = await demoService.getTransactions(maria.id, newGroup.group.id, period);
+    expect(mariaPrivateTxs.map((t) => t.description)).toEqual(['Salário Privado Maria']);
+    expect(mariaFestaTxs.map((t) => t.description)).toEqual(['Bolo Festa Americana']);
+  });
 });

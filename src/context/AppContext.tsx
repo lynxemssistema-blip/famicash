@@ -120,7 +120,11 @@ interface AppContextValue {
   enterDemoMode: () => Promise<void>;
   exitToAuth: () => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
+  signUp: (
+    email: string,
+    password: string,
+    fullName: string
+  ) => Promise<{ needsEmailConfirmation: boolean; alreadyRegistered?: boolean }>;
   requestTemporaryPassword: (email: string) => Promise<{ message: string; demoTempPassword?: string }>;
   completePasswordChange: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -187,19 +191,33 @@ function getInitialMode(): AppMode {
   return saved === 'demo' ? 'demo' : 'supabase';
 }
 
+function readStoredPendingInvite(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromLocal = window.localStorage.getItem(PENDING_INVITE_KEY)?.trim().toUpperCase();
+  if (fromLocal) return fromLocal;
+  const fromSession = window.sessionStorage.getItem(PENDING_INVITE_KEY)?.trim().toUpperCase();
+  if (fromSession) {
+    window.localStorage.setItem(PENDING_INVITE_KEY, fromSession);
+    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+    return fromSession;
+  }
+  return null;
+}
+
 function readInviteFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const invite = params.get('invite')?.trim().toUpperCase();
   if (invite) {
-    window.sessionStorage.setItem(PENDING_INVITE_KEY, invite);
+    window.localStorage.setItem(PENDING_INVITE_KEY, invite);
+    window.sessionStorage.removeItem(PENDING_INVITE_KEY);
     params.delete('invite');
     const newSearch = params.toString();
     const newUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', newUrl);
     return invite;
   }
-  return window.sessionStorage.getItem(PENDING_INVITE_KEY);
+  return readStoredPendingInvite();
 }
 
 async function uploadReceiptWithRetry(uploadFn: () => Promise<string>): Promise<string> {
@@ -242,6 +260,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const lastLoadedUserIdRef = useRef<string | null>(null);
   const workspaceFetchSeqRef = useRef(0);
+  const joiningInviteRef = useRef<string | null>(null);
 
   const service: DataService = useMemo(
     () => (mode === 'supabase' && isSupabaseConfigured ? supabaseService : demoService),
@@ -355,6 +374,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearPendingInvite = useCallback(() => {
     setPendingInviteCode(null);
+    window.localStorage.removeItem(PENDING_INVITE_KEY);
     window.sessionStorage.removeItem(PENDING_INVITE_KEY);
   }, []);
 
@@ -375,6 +395,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const loadedProfile = await service.getProfile(authUser.id);
       const isSuper = Boolean(loadedProfile.is_super_admin);
 
+      let joinedGroupId: string | null = null;
+      const pendingCode = readStoredPendingInvite();
+      if (pendingCode && joiningInviteRef.current !== pendingCode) {
+        joiningInviteRef.current = pendingCode;
+        clearPendingInvite();
+        try {
+          joinedGroupId = await service.joinGroupByCode(authUser.id, pendingCode);
+          await service
+            .recordAuditLog({
+              userId: authUser.id,
+              actorEmail: loadedProfile.email,
+              actorName: loadedProfile.full_name,
+              groupId: joinedGroupId,
+              action: 'group_joined_via_invite',
+              entityType: 'family_members',
+              entityId: joinedGroupId,
+              summary: `Entrou no grupo via link de convite (${pendingCode})`,
+            })
+            .catch(() => undefined);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'Não foi possível entrar no grupo convidado.';
+          showToast(msg, 'error');
+        } finally {
+          joiningInviteRef.current = null;
+        }
+      }
+
       const [loadedGroups, loadedAllProfiles] = await Promise.all([
         isSuper ? service.getAllGroupsForSuperAdmin(authUser.id) : service.getUserGroups(authUser.id),
         isSuper ? service.getAllProfilesForSuperAdmin() : Promise.resolve([]),
@@ -384,12 +432,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setGroups(loadedGroups);
       setAllProfiles(loadedAllProfiles);
 
-      const chosenForUser = window.sessionStorage.getItem(SPACE_CHOSEN_KEY);
-      if (chosenForUser !== authUser.id) {
-        setNeedsWorkspaceSelection(true);
+      if (joinedGroupId) {
+        setWorkspaceToGroup(joinedGroupId);
+        window.sessionStorage.setItem(SPACE_CHOSEN_KEY, authUser.id);
+        setNeedsWorkspaceSelection(false);
+        const joinedName = loadedGroups.find((g) => g.group.id === joinedGroupId)?.group.name;
+        showToast(
+          joinedName
+            ? `Acesso liberado! Você entrou no grupo "${joinedName}".`
+            : `Acesso liberado! Você entrou no grupo (${pendingCode}).`,
+          'success'
+        );
+      } else {
+        const chosenForUser = window.sessionStorage.getItem(SPACE_CHOSEN_KEY);
+        if (chosenForUser !== authUser.id) {
+          setNeedsWorkspaceSelection(true);
+        }
       }
     },
-    [service, clearWorkspaceScopedData]
+    [service, clearWorkspaceScopedData, clearPendingInvite, setWorkspaceToGroup, showToast]
   );
 
   const refreshAuditLogs = useCallback(async () => {
@@ -495,24 +556,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshAuditLogs();
   }, [user, activeTab, workspace, refreshAuditLogs]);
 
-  // Process pending invite automatically once user logs in
+  // Process pending invite automatically once user logs in (or already logged in)
   useEffect(() => {
-    if (!user || !pendingInviteCode) return;
+    if (!user || !profile || !pendingInviteCode) return;
+    if (joiningInviteRef.current === pendingInviteCode) return;
     const code = pendingInviteCode;
+    joiningInviteRef.current = code;
     clearPendingInvite();
+    const isSuper = Boolean(profile.is_super_admin);
     service
       .joinGroupByCode(user.id, code)
       .then(async (groupId) => {
-        const updatedGroups = await service.getUserGroups(user.id);
+        const updatedGroups = isSuper
+          ? await service.getAllGroupsForSuperAdmin(user.id)
+          : await service.getUserGroups(user.id);
         setGroups(updatedGroups);
         confirmWorkspaceSelection({ type: 'group', groupId });
-        showToast(`Você entrou no grupo com o código ${code}!`, 'success');
+        const joinedName = updatedGroups.find((g) => g.group.id === groupId)?.group.name;
+        showToast(
+          joinedName
+            ? `Acesso liberado! Você entrou no grupo "${joinedName}".`
+            : `Acesso liberado! Você entrou no grupo com o código ${code}.`,
+          'success'
+        );
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : 'Não foi possível entrar no grupo convidado.';
         showToast(msg, 'error');
+      })
+      .finally(() => {
+        joiningInviteRef.current = null;
       });
-  }, [user, pendingInviteCode, clearPendingInvite, service, confirmWorkspaceSelection, showToast]);
+  }, [user, profile, pendingInviteCode, clearPendingInvite, service, confirmWorkspaceSelection, showToast]);
 
   const changeMonth = useCallback((delta: number) => {
     setPeriod((prev) => shiftMonthPeriod(prev, delta));
@@ -586,7 +661,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: 'Entrou na conta com e-mail e senha',
         })
         .catch(() => undefined);
-      setNeedsWorkspaceSelection(true);
+      if (!readStoredPendingInvite()) {
+        setNeedsWorkspaceSelection(true);
+      }
       setUser(logged);
     },
     []
@@ -600,6 +677,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
     const res = await activeSvc.signUp(email, password, fullName);
+    if (res.alreadyRegistered) {
+      return { needsEmailConfirmation: false, alreadyRegistered: true };
+    }
     if (res.user && !res.needsEmailConfirmation) {
       await activeSvc
         .recordAuditLog({
@@ -612,14 +692,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: 'Cadastrou nova conta no FamiCash',
         })
         .catch(() => undefined);
-      setNeedsWorkspaceSelection(true);
+      if (!readStoredPendingInvite()) {
+        setNeedsWorkspaceSelection(true);
+      }
       setUser(res.user);
       if (isSupabaseConfigured) {
         syncCustomerToAsaas({ fullName }).catch(() => undefined);
       }
       showToast('Conta criada! Versão Grátis ativada.');
     }
-    return { needsEmailConfirmation: res.needsEmailConfirmation };
+    return {
+      needsEmailConfirmation: res.needsEmailConfirmation,
+      alreadyRegistered: Boolean(res.alreadyRegistered),
+    };
   }, [showToast]);
 
   const requestTemporaryPassword = useCallback(async (email: string) => {

@@ -246,10 +246,24 @@ export const supabaseService: DataService = {
         data: { full_name: fullName.trim() },
       },
     });
-    if (error) throw translateError(error, 'Não foi possível criar sua conta.');
+    if (error) {
+      if (/already registered|already exists|already been registered/i.test(error.message ?? '')) {
+        return { user: null, needsEmailConfirmation: false, alreadyRegistered: true };
+      }
+      throw translateError(error, 'Não foi possível criar sua conta.');
+    }
+    // Supabase returns a user without session and empty identities when email confirmation is enabled for an existing account
+    if (
+      data.user &&
+      !data.session &&
+      Array.isArray(data.user.identities) &&
+      data.user.identities.length === 0
+    ) {
+      return { user: null, needsEmailConfirmation: false, alreadyRegistered: true };
+    }
     const user = data.user ? { id: data.user.id, email: data.user.email ?? email } : null;
     const needsEmailConfirmation = Boolean(data.user && !data.session);
-    return { user, needsEmailConfirmation };
+    return { user, needsEmailConfirmation, alreadyRegistered: false };
   },
 
   async requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }> {

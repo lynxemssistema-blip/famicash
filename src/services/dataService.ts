@@ -33,7 +33,11 @@ export interface DataService {
   // Auth
   getCurrentUser(): Promise<AuthUser | null>;
   signInWithPassword(email: string, password: string): Promise<AuthUser>;
-  signUp(email: string, password: string, fullName: string): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean }>;
+  signUp(
+    email: string,
+    password: string,
+    fullName: string
+  ): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean; alreadyRegistered?: boolean }>;
   requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }>;
   completePasswordChange(userId: string, newPassword: string): Promise<Profile>;
   signOut(): Promise<void>;

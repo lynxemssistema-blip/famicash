@@ -657,7 +657,7 @@ export const demoService: DataService = {
     const cleanEmail = email.trim().toLowerCase();
     const existing = store.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
     if (existing) {
-      throw new Error('Este e-mail já está cadastrado no modo demonstração.');
+      return { user: null, needsEmailConfirmation: false, alreadyRegistered: true };
     }
     const newProfile: Profile = {
       id: uuid(),
@@ -672,7 +672,7 @@ export const demoService: DataService = {
     saveStore(store);
     const user = { id: newProfile.id, email: newProfile.email };
     notifyAuth(store);
-    return { user, needsEmailConfirmation: false };
+    return { user, needsEmailConfirmation: false, alreadyRegistered: false };
   },
 
   async requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }> {

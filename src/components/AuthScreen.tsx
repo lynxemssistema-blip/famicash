@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -210,6 +210,14 @@ export function AuthScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!pendingInviteCode) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('acesso')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [pendingInviteCode]);
+
   function jumpToAuth(targetTab: AuthTab) {
     setTab(targetTab);
     setErrorMsg(null);
@@ -251,10 +259,41 @@ export function AuthScreen() {
         }
         const cleanEmail = email.trim();
         const derivedName = cleanEmail.split('@')[0] || 'Usuário';
-        const res = await signUp(cleanEmail, password, derivedName);
+        let res: { needsEmailConfirmation: boolean; alreadyRegistered?: boolean };
+        try {
+          res = await signUp(cleanEmail, password, derivedName);
+        } catch (signUpErr) {
+          const rawMsg = signUpErr instanceof Error ? signUpErr.message : '';
+          if (/já está cadastrado|already registered/i.test(rawMsg)) {
+            res = { needsEmailConfirmation: false, alreadyRegistered: true };
+          } else {
+            throw signUpErr;
+          }
+        }
+
+        if (res.alreadyRegistered) {
+          try {
+            await signInWithPassword(cleanEmail, password);
+            if (!pendingInviteCode) {
+              showToast('Você já tinha cadastro! Entramos na sua conta existente.', 'info');
+            }
+          } catch {
+            setTab('login');
+            setPassword('');
+            setInfoMsg(
+              pendingInviteCode
+                ? `Este e-mail já possui conta no FamiCash! Informe sua senha atual abaixo para entrar e liberar o acesso ao grupo ${pendingInviteCode} (suas contas e outros grupos continuam 100% separados). Se esqueceu, use "Esqueci minha senha".`
+                : 'Este e-mail já possui conta no FamiCash! Informe sua senha atual abaixo para entrar ou clique em "Esqueci minha senha".'
+            );
+          }
+          return;
+        }
+
         if (res.needsEmailConfirmation) {
           setInfoMsg(
-            'Conta criada! Verifique sua caixa de entrada para confirmar o e-mail e fazer login.'
+            pendingInviteCode
+              ? `Conta criada! Confirme o link enviado ao seu e-mail e faça login — seu acesso ao grupo ${pendingInviteCode} será liberado automaticamente.`
+              : 'Conta criada! Verifique sua caixa de entrada para confirmar o e-mail e fazer login.'
           );
           setTab('login');
         }
@@ -375,16 +414,24 @@ export function AuthScreen() {
           {/* Right: Access / Signup Card */}
           <div id="acesso" className="lg:col-span-5 scroll-mt-20">
             {pendingInviteCode && (
-              <div className="mb-3 bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 rounded-2xl p-3.5 flex items-center gap-3">
-                <Users className="w-5 h-5 text-emerald-300 shrink-0" />
-                <div className="text-xs leading-relaxed">
-                  <p className="font-semibold text-white">Convite de grupo detectado!</p>
-                  <p>
-                    Entre ou crie sua conta para ingressar no grupo com o código{' '}
-                    <span className="font-mono font-bold text-emerald-200">
+              <div className="mb-3 bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 rounded-2xl p-3.5 flex items-start gap-3">
+                <Users className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-white">Convite de grupo detectado!</p>
+                    <span className="font-mono font-bold text-[11px] px-2 py-0.5 rounded-lg bg-emerald-950/60 border border-emerald-300/30 text-emerald-200">
                       {pendingInviteCode}
                     </span>
-                    .
+                  </div>
+                  <p>
+                    <strong>Já tem conta no FamiCash?</strong> Basta entrar com seu e-mail e senha
+                    (ou informá-los em <strong>Criar Conta</strong>) — o novo grupo será adicionado
+                    automaticamente ao seu acesso, mantendo suas outras contas e grupos 100%
+                    separados.
+                  </p>
+                  <p className="text-emerald-200/90">
+                    Novo por aqui? Clique em <strong>Criar Conta</strong> para se cadastrar e entrar
+                    direto no grupo.
                   </p>
                 </div>
               </div>
@@ -401,9 +448,13 @@ export function AuthScreen() {
                 </h2>
                 <p className="text-xs text-slate-500">
                   {tab === 'signup'
-                    ? 'Cadastro simples apenas com seu e-mail e senha.'
+                    ? pendingInviteCode
+                      ? 'Cadastre-se (ou informe seu e-mail já cadastrado) para liberar o acesso ao grupo.'
+                      : 'Cadastro simples apenas com seu e-mail e senha.'
                     : tab === 'recover'
                     ? 'Enviaremos uma senha temporária para você entrar e definir sua nova senha.'
+                    : pendingInviteCode
+                    ? 'Entre com seu e-mail e senha cadastrados para liberar o acesso ao novo grupo.'
                     : 'Sua carteira privada e seus grupos (família, festas, churrascos e eventos) no mesmo lugar.'}
                 </p>
               </div>
@@ -519,9 +570,13 @@ export function AuthScreen() {
                     {submitting
                       ? 'Aguarde...'
                       : tab === 'login'
-                      ? 'Entrar na minha conta'
+                      ? pendingInviteCode
+                        ? 'Entrar e acessar o grupo'
+                        : 'Entrar na minha conta'
                       : tab === 'signup'
-                      ? 'Criar minha conta'
+                      ? pendingInviteCode
+                        ? 'Cadastrar e entrar no grupo'
+                        : 'Criar minha conta'
                       : 'Enviar senha temporária por e-mail'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
