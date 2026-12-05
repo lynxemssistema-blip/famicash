@@ -118,6 +118,12 @@ export function normalizeBankName(raw: string): string {
   if (n.includes('santander') || n === '033') return 'Santander';
   if (n.includes('inter') || n === '077') return 'Inter';
   if (n.includes('caixa') || n === '104') return 'Caixa';
+  if (n === 'xp' || n.includes('xp invest') || n === '102') return 'XP';
+  if (n.includes('btg') || n === '208') return 'BTG Pactual';
+  if (n.includes('sicredi') || n === '748') return 'Sicredi';
+  if (n.includes('sicoob') || n === '756') return 'Sicoob';
+  if (n.includes('mercado pago') || n.includes('mercadopago') || n === '323') return 'Mercado Pago';
+  if (n.includes('pagbank') || n.includes('pagseguro') || n === '290') return 'PagBank';
   return clean.slice(0, 40);
 }
 
@@ -504,7 +510,7 @@ export function parseCsvStatement(
   // Locate header line
   let headerIdx = -1;
   let headersNorm: string[] = [];
-  for (let i = 0; i < Math.min(rawLines.length, 15); i++) {
+  for (let i = 0; i < Math.min(rawLines.length, 25); i++) {
     const cols = splitCsvLine(rawLines[i], delimiter).map(normalizeText);
     const hasDate = cols.some((c) => c === 'data' || c === 'date' || c.startsWith('data '));
     const hasVal = cols.some(
@@ -590,12 +596,24 @@ export function parseCsvStatement(
       detectedBank = 'Itaú';
     } else if (preambleNorm.includes('inter') || fileNorm.includes('inter')) {
       detectedBank = 'Inter';
-    } else if (preambleNorm.includes('bradesco')) {
+    } else if (preambleNorm.includes('bradesco') || fileNorm.includes('bradesco')) {
       detectedBank = 'Bradesco';
-    } else if (preambleNorm.includes('santander')) {
+    } else if (preambleNorm.includes('santander') || fileNorm.includes('santander')) {
       detectedBank = 'Santander';
-    } else if (preambleNorm.includes('caixa')) {
+    } else if (preambleNorm.includes('caixa') || fileNorm.includes('caixa')) {
       detectedBank = 'Caixa';
+    } else if (preambleNorm.includes('xp invest') || /(^|[^a-z])xp([-_ .]|$)/.test(fileNorm)) {
+      detectedBank = 'XP';
+    } else if (preambleNorm.includes('btg') || fileNorm.includes('btg')) {
+      detectedBank = 'BTG Pactual';
+    } else if (preambleNorm.includes('sicredi') || fileNorm.includes('sicredi')) {
+      detectedBank = 'Sicredi';
+    } else if (preambleNorm.includes('sicoob') || fileNorm.includes('sicoob')) {
+      detectedBank = 'Sicoob';
+    } else if (preambleNorm.includes('mercado pago') || fileNorm.includes('mercadopago')) {
+      detectedBank = 'Mercado Pago';
+    } else if (preambleNorm.includes('pagbank') || preambleNorm.includes('pagseguro') || fileNorm.includes('pagbank')) {
+      detectedBank = 'PagBank';
     } else {
       detectedBank = 'Banco';
     }

@@ -27,6 +27,24 @@ export function BankLogoBadge({ bankName }: { bankName: string }) {
   } else if (n.includes('caixa')) {
     bg = 'bg-blue-700 text-white';
     label = 'CX';
+  } else if (n === 'xp' || n.includes('xp ')) {
+    bg = 'bg-amber-500 text-slate-950';
+    label = 'XP';
+  } else if (n.includes('btg')) {
+    bg = 'bg-blue-950 text-white';
+    label = 'BT';
+  } else if (n.includes('sicredi')) {
+    bg = 'bg-lime-600 text-white';
+    label = 'SI';
+  } else if (n.includes('sicoob')) {
+    bg = 'bg-teal-700 text-white';
+    label = 'SC';
+  } else if (n.includes('mercado pago')) {
+    bg = 'bg-sky-500 text-white';
+    label = 'MP';
+  } else if (n.includes('pagbank')) {
+    bg = 'bg-emerald-600 text-white';
+    label = 'PB';
   }
 
   return (

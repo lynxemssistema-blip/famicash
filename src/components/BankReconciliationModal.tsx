@@ -7,8 +7,12 @@ import {
   Check,
   CheckCircle2,
   CreditCard,
+  Eye,
+  EyeOff,
+  FileArchive,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Landmark,
   Link2,
   Loader2,
@@ -28,6 +32,13 @@ import {
   type ParsedBankStatement,
   type ReconciliationRow,
 } from '../lib/bankStatement';
+import {
+  extractStatementFromZip,
+  inferBankHintFromArchiveName,
+  inspectZipStatementArchive,
+  isZipFile,
+  type ZipInspectionResult,
+} from '../lib/zipStatement';
 import { formatCurrency, formatDateBR, shiftMonthPeriod } from '../lib/format';
 import { parseStatementFile } from '../services/statementService';
 import type { BankAccountType, TransactionWithRelations } from '../types/database';
@@ -76,6 +87,15 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
   const [parsing, setParsing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [pendingZip, setPendingZip] = useState<{
+    file: File;
+    inspection: ZipInspectionResult;
+    effectiveHint: string;
+  } | null>(null);
+  const [selectedZipEntry, setSelectedZipEntry] = useState('');
+  const [zipPassword, setZipPassword] = useState('');
+  const [showZipPassword, setShowZipPassword] = useState(false);
 
   const [parsed, setParsed] = useState<ParsedBankStatement | null>(null);
   const [rows, setRows] = useState<ReconciliationRow[]>([]);
@@ -128,6 +148,10 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     setParsed(null);
     setRows([]);
     setUnmatchedExisting([]);
+    setPendingZip(null);
+    setSelectedZipEntry('');
+    setZipPassword('');
+    setShowZipPassword(false);
     setSelectedAccountId('');
     setAutoMatchedAccountId(null);
     setAutoCreateAccount(true);
@@ -143,6 +167,55 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     onClose();
   }
 
+  async function processStatementFile(file: File, overrideBankHint?: string) {
+    const statement = await parseStatementFile({
+      file,
+      bankHint: overrideBankHint ?? bankHint,
+      categories: targetCategories,
+      mode,
+    });
+
+    // Compute true min/max across all entries (handles reverse-ordered statements)
+    let minDate = statement.periodStart ?? '';
+    let maxDate = statement.periodEnd ?? '';
+    for (const entry of statement.entries) {
+      const d = entry.transaction_date.slice(0, 10);
+      if (!minDate || d < minDate) minDate = d;
+      if (!maxDate || d > maxDate) maxDate = d;
+    }
+    if (!minDate) minDate = '2026-01-01';
+    if (!maxDate) maxDate = minDate;
+    const startPad = shiftIsoDays(minDate, -4);
+    const endPad = shiftIsoDays(maxDate, 4);
+
+    const existing = await getTransactionsByDateRange(targetGroupId, startPad, endPad);
+    const { rows: reconciledRows, unmatchedExisting: unmatched } = reconcileStatementEntries(
+      statement,
+      existing
+    );
+
+    const matchedAcc = matchBankAccount(statement, availableAccounts);
+
+    setPendingZip(null);
+    setZipPassword('');
+    setSelectedZipEntry('');
+    setShowZipPassword(false);
+    setParsed(statement);
+    setRows(reconciledRows);
+    setUnmatchedExisting(unmatched);
+    setDetectedBankName(matchedAcc?.bank_name || statement.bankName);
+    setDetectedAccountType(statement.accountType);
+    setDetectedAccountNumber(statement.accountNumber);
+    setSelectedAccountId(matchedAcc?.id ?? '');
+    setAutoMatchedAccountId(matchedAcc?.id ?? null);
+    setAutoCreateAccount(!matchedAcc);
+    setIncludeOpeningBalance(false);
+
+    const newCount = reconciledRows.filter((r) => r.status === 'new').length;
+    const matchedCount = reconciledRows.filter((r) => r.status === 'matched').length;
+    setActiveReviewTab(newCount > 0 ? 'new' : matchedCount > 0 ? 'matched' : 'duplicate');
+  }
+
   async function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -156,50 +229,52 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     setParsing(true);
     setErrorMsg(null);
     try {
-      const statement = await parseStatementFile({
-        file,
-        bankHint,
-        categories: targetCategories,
-        mode,
-      });
+      if (isZipFile(file)) {
+        const inspection = await inspectZipStatementArchive(file);
+        const effectiveHint = inferBankHintFromArchiveName(file.name, bankHint);
 
-      // Compute true min/max across all entries (handles reverse-ordered statements)
-      let minDate = statement.periodStart ?? '';
-      let maxDate = statement.periodEnd ?? '';
-      for (const entry of statement.entries) {
-        const d = entry.transaction_date.slice(0, 10);
-        if (!minDate || d < minDate) minDate = d;
-        if (!maxDate || d > maxDate) maxDate = d;
+        if (inspection.entries.length === 1 && !inspection.entries[0].encrypted) {
+          const extracted = await extractStatementFromZip(file, inspection.entries[0].filename);
+          await processStatementFile(extracted, effectiveHint);
+          return;
+        }
+
+        setPendingZip({ file, inspection, effectiveHint });
+        setSelectedZipEntry(inspection.entries[0].filename);
+        setZipPassword('');
+        setShowZipPassword(false);
+        return;
       }
-      if (!minDate) minDate = '2026-01-01';
-      if (!maxDate) maxDate = minDate;
-      const startPad = shiftIsoDays(minDate, -4);
-      const endPad = shiftIsoDays(maxDate, 4);
 
-      const existing = await getTransactionsByDateRange(targetGroupId, startPad, endPad);
-      const { rows: reconciledRows, unmatchedExisting: unmatched } = reconcileStatementEntries(
-        statement,
-        existing
-      );
-
-      const matchedAcc = matchBankAccount(statement, availableAccounts);
-
-      setParsed(statement);
-      setRows(reconciledRows);
-      setUnmatchedExisting(unmatched);
-      setDetectedBankName(matchedAcc?.bank_name || statement.bankName);
-      setDetectedAccountType(statement.accountType);
-      setDetectedAccountNumber(statement.accountNumber);
-      setSelectedAccountId(matchedAcc?.id ?? '');
-      setAutoMatchedAccountId(matchedAcc?.id ?? null);
-      setAutoCreateAccount(!matchedAcc);
-      setIncludeOpeningBalance(false);
-
-      const newCount = reconciledRows.filter((r) => r.status === 'new').length;
-      const matchedCount = reconciledRows.filter((r) => r.status === 'matched').length;
-      setActiveReviewTab(newCount > 0 ? 'new' : matchedCount > 0 ? 'matched' : 'duplicate');
+      await processStatementFile(file);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível processar este extrato.';
+      setErrorMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  async function handleUnlockAndParseZip() {
+    if (!pendingZip || !selectedZipEntry) return;
+    const entryMeta = pendingZip.inspection.entries.find((e) => e.filename === selectedZipEntry);
+    if (entryMeta?.encrypted && !zipPassword.trim()) {
+      setErrorMsg('Digite a senha do arquivo ZIP para continuar.');
+      return;
+    }
+
+    setParsing(true);
+    setErrorMsg(null);
+    try {
+      const extracted = await extractStatementFromZip(
+        pendingZip.file,
+        selectedZipEntry,
+        entryMeta?.encrypted ? zipPassword : undefined
+      );
+      await processStatementFile(extracted, pendingZip.effectiveHint);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível descompactar este ZIP.';
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -351,7 +426,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
               <p className="text-[11px] text-slate-500 truncate">
                 {parsed
                   ? `${parsed.accountType === 'credit_card' ? 'Fatura de Cartão' : 'Extrato Bancário'} • ${parsed.entries.length} movimentações lidas`
-                  : 'Nubank, C6 Bank, Itaú, Banco do Brasil e outros • OFX, CSV ou PDF'}
+                  : 'Nubank, C6 Bank, Itaú, Banco do Brasil e outros • OFX, CSV, PDF ou ZIP'}
               </p>
             </div>
           </div>
@@ -429,7 +504,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                   Instituição (detecta automaticamente ou selecione)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {BANK_PRESETS.slice(0, 6).map((b) => (
+                  {BANK_PRESETS.map((b) => (
                     <button
                       key={b}
                       type="button"
@@ -446,44 +521,173 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                 </div>
               </div>
 
-              {/* File Drop / Upload Box */}
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".ofx,.qfx,.csv,.txt,.pdf,application/pdf,text/csv"
-                  onChange={handleFileSelect}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={parsing}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-50 p-6 flex flex-col items-center justify-center gap-2.5 text-center transition-colors disabled:opacity-60"
-                >
-                  <span className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-md shadow-sky-600/20">
-                    {parsing ? <Loader2 className="w-6 h-6 animate-spin" /> : <Upload className="w-6 h-6" />}
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">
-                      {parsing
-                        ? 'Lendo extrato e identificando conta/cartão...'
-                        : 'Selecionar arquivo OFX, CSV ou PDF'}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                      Suporta conta corrente, poupança e <strong>fatura de cartão de crédito</strong> (Nubank, C6, Itaú, BB e outros).
-                    </p>
+              {/* File Drop / Upload Box or ZIP Password / Entry Card */}
+              {pendingZip ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                        <FileArchive className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          Arquivo ZIP detectado: {pendingZip.inspection.archiveName}
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          {pendingZip.inspection.entries.length === 1
+                            ? `Extrato interno: ${pendingZip.inspection.entries[0].displayName}`
+                            : `${pendingZip.inspection.entries.length} extratos encontrados dentro do ZIP`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={parsing}
+                      onClick={resetToUpload}
+                      className="text-[11px] font-semibold text-sky-700 hover:underline shrink-0"
+                    >
+                      Trocar arquivo
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] font-semibold text-sky-700 pt-1">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
-                      <FileSpreadsheet className="w-3 h-3" /> OFX / CSV
+
+                  {pendingZip.inspection.entries.length > 1 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Escolha qual arquivo deseja importar
+                      </label>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {pendingZip.inspection.entries.map((entry) => {
+                          const isSelected = selectedZipEntry === entry.filename;
+                          return (
+                            <button
+                              key={entry.filename}
+                              type="button"
+                              onClick={() => setSelectedZipEntry(entry.filename)}
+                              className={`w-full px-3 py-2 rounded-xl border text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                                isSelected
+                                  ? 'border-sky-600 bg-white text-slate-900 font-bold'
+                                  : 'border-amber-200/80 bg-white/60 text-slate-700 hover:bg-white'
+                              }`}
+                            >
+                              <span className="truncate">{entry.displayName}</span>
+                              <span className="inline-flex items-center gap-1.5 shrink-0">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
+                                  {entry.format}
+                                </span>
+                                {entry.encrypted && (
+                                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {(() => {
+                    const selectedMeta = pendingZip.inspection.entries.find(
+                      (entry) => entry.filename === selectedZipEntry
+                    );
+                    if (!selectedMeta?.encrypted) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                          <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Senha do arquivo ZIP</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showZipPassword ? 'text' : 'password'}
+                            value={zipPassword}
+                            onChange={(e) => setZipPassword(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleUnlockAndParseZip();
+                              }
+                            }}
+                            placeholder="Digite a senha do extrato compactado"
+                            autoFocus
+                            className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowZipPassword((prev) => !prev)}
+                            aria-label={showZipPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                          >
+                            {showZipPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-amber-900/80">
+                          Bancos como C6 Bank, Itaú, Bradesco e Santander costumam usar os primeiros dígitos do CPF, número do cartão ou data de nascimento como senha do ZIP.
+                        </p>
+                      </div>
+                    );
+                  })()}
+
+                  <button
+                    type="button"
+                    disabled={parsing || !selectedZipEntry}
+                    onClick={handleUnlockAndParseZip}
+                    className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    {parsing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Descompactando e lendo extrato...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileArchive className="w-4 h-4" />
+                        <span>Descompactar e Ler Extrato</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".ofx,.qfx,.csv,.txt,.pdf,.zip,application/pdf,text/csv,application/zip,application/x-zip-compressed"
+                    onChange={handleFileSelect}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={parsing}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full rounded-2xl border-2 border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-50 p-6 flex flex-col items-center justify-center gap-2.5 text-center transition-colors disabled:opacity-60"
+                  >
+                    <span className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-md shadow-sky-600/20">
+                      {parsing ? <Loader2 className="w-6 h-6 animate-spin" /> : <Upload className="w-6 h-6" />}
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
-                      <Sparkles className="w-3 h-3" /> PDF com IA
-                    </span>
-                  </div>
-                </button>
-              </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {parsing
+                          ? 'Lendo extrato e identificando conta/cartão...'
+                          : 'Selecionar arquivo OFX, CSV, PDF ou ZIP'}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm">
+                        Suporta conta corrente, poupança, <strong>fatura de cartão</strong> e <strong>arquivos .ZIP com senha</strong> (C6 Bank, Nubank, Itaú, BB e todos os bancos).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-sky-700 pt-1">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
+                        <FileSpreadsheet className="w-3 h-3" /> OFX / CSV
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
+                        <Sparkles className="w-3 h-3" /> PDF com IA
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
+                        <FileArchive className="w-3 h-3" /> ZIP (com senha)
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              )}
 
               {/* Recent Statements History */}
               {bankStatements.length > 0 && (

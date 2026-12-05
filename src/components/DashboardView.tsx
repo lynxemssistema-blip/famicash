@@ -140,7 +140,7 @@ export function DashboardView({
                 Extrato
               </p>
               <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                OFX / CSV / PDF
+                OFX / CSV / PDF / ZIP
               </p>
             </div>
           </button>
