@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, LogOut, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, LogOut, Sparkles, TrendingUp, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMonthYear } from '../lib/format';
 import { Avatar } from './Avatar';
@@ -62,8 +62,21 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </div>
           </button>
 
-          {/* Super Admin, Demo badge or user first name + Logoff */}
+          {/* Investments, Super Admin, Demo badge or user first name + Logoff */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab(activeTab === 'investments' ? 'home' : 'investments')}
+              title="Simulador de Investimentos Grátis"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold transition-all ${
+                activeTab === 'investments'
+                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 shadow-xs'
+                  : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
+              }`}
+            >
+              <TrendingUp className="w-3 h-3" />
+              <span>Investir</span>
+            </button>
             {isSuperAdmin && (
               <button
                 type="button"

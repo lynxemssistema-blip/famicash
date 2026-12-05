@@ -53,7 +53,7 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
       generated.add(msg);
     }
     expect(generated.size).toBe(20);
-    expect(FAMICASH_CREATIVES.length).toBe(10);
+    expect(FAMICASH_CREATIVES.length).toBe(11);
   });
 
   it('keeps randomized send delays strictly inside Meta anti-ban pacing (90s to 210s)', () => {

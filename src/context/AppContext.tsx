@@ -27,6 +27,8 @@ import type {
   Goal,
   GoalInput,
   GoalWithContributions,
+  InvestmentSimulation,
+  InvestmentSimulationInput,
   MonthPeriod,
   PlanTier,
   Profile,
@@ -43,7 +45,7 @@ import type {
 import { deterministicExternalId, type ParsedStatementEntry } from '../lib/bankStatement';
 
 export type AppMode = 'supabase' | 'demo';
-export type NavTab = 'home' | 'ledger' | 'goals' | 'family' | 'admin';
+export type NavTab = 'home' | 'ledger' | 'goals' | 'investments' | 'family' | 'admin';
 
 export type ReceiptEditAction =
   | { action: 'replace'; dataUrl: string; groupId: string | null; oldReceiptPath?: string | null }
@@ -107,6 +109,7 @@ interface AppContextValue {
   bankAccounts: BankAccount[];
   bankStatements: BankStatement[];
   scheduledItems: ScheduledItem[];
+  investmentSimulations: InvestmentSimulation[];
   pendingInviteCode: string | null;
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
@@ -201,6 +204,8 @@ interface AppContextValue {
   editGoal: (goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>) => Promise<void>;
   removeGoal: (goalId: string) => Promise<void>;
   contributeToGoal: (goalId: string, amount: number) => Promise<void>;
+  addInvestmentSimulation: (input: InvestmentSimulationInput) => Promise<InvestmentSimulation>;
+  deleteInvestmentSimulation: (simulationId: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -286,6 +291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [bankStatements, setBankStatements] = useState<BankStatement[]>([]);
   const [scheduledItems, setScheduledItems] = useState<ScheduledItem[]>([]);
+  const [investmentSimulations, setInvestmentSimulations] = useState<InvestmentSimulation[]>([]);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
@@ -376,6 +382,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBankAccounts([]);
     setBankStatements([]);
     setScheduledItems([]);
+    setInvestmentSimulations([]);
   }, []);
 
   const setWorkspaceToPersonal = useCallback(() => {
@@ -526,6 +533,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loadedAccounts,
         loadedStatements,
         loadedScheduled,
+        loadedSimulations,
       ] = await Promise.all([
         service.getCategories(user.id, groupId),
         service.getTransactions(user.id, groupId, period),
@@ -534,6 +542,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         service.getBankAccounts(user.id, groupId),
         service.getBankStatements(user.id, groupId),
         service.getScheduledItems(user.id, groupId),
+        service.getInvestmentSimulations(user.id, groupId),
       ]);
       if (seq !== workspaceFetchSeqRef.current) return;
       setRawCategories(loadedCategories);
@@ -543,6 +552,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBankAccounts(loadedAccounts);
       setBankStatements(loadedStatements);
       setScheduledItems(loadedScheduled);
+      setInvestmentSimulations(loadedSimulations);
     } catch (err) {
       if (seq !== workspaceFetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
@@ -1664,6 +1674,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user, service, refreshWorkspaceData, showToast]
   );
 
+  const addInvestmentSimulation = useCallback(
+    async (input: InvestmentSimulationInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const created = await service.createInvestmentSimulation(user.id, input);
+      const creatorLabel =
+        isSharedGroup && !created.creator_name
+          ? profile?.full_name || 'Você'
+          : created.creator_name;
+      const hydrated = { ...created, creator_name: creatorLabel };
+      setInvestmentSimulations((prev) => [hydrated, ...prev]);
+      showToast(
+        isSharedGroup
+          ? 'Simulação salva para todo o grupo!'
+          : 'Simulação salva na sua conta privada!'
+      );
+      return hydrated;
+    },
+    [user, service, isSharedGroup, profile?.full_name, showToast]
+  );
+
+  const deleteInvestmentSimulation = useCallback(
+    async (simulationId: string) => {
+      await service.deleteInvestmentSimulation(simulationId);
+      setInvestmentSimulations((prev) => prev.filter((s) => s.id !== simulationId));
+      showToast('Simulação removida.', 'info');
+    },
+    [service, showToast]
+  );
+
   const value: AppContextValue = {
     mode,
     isInitializing,
@@ -1689,6 +1728,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     bankAccounts,
     bankStatements,
     scheduledItems,
+    investmentSimulations,
     pendingInviteCode,
     toast,
     isGroupAdmin,
@@ -1758,6 +1798,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     editGoal,
     removeGoal,
     contributeToGoal,
+    addInvestmentSimulation,
+    deleteInvestmentSimulation,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

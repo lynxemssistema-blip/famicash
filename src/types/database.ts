@@ -20,6 +20,14 @@ export type BillingPlanKey =
   | 'group_50_monthly'
   | 'group_50_yearly';
 export type SpaceKind = 'group' | 'personal';
+export type InvestmentProductId =
+  | 'poupanca'
+  | 'cdb'
+  | 'tesouro_selic'
+  | 'lci_lca'
+  | 'tesouro_ipca'
+  | 'tesouro_prefixado';
+export type InvestmentTermUnit = 'days' | 'months' | 'years';
 
 export interface Profile {
   id: string;
@@ -281,6 +289,43 @@ export interface GoalInput {
   title: string;
   target_amount: number;
   deadline: string | null;
+}
+
+export interface InvestmentSimulation {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  title: string;
+  product_id: InvestmentProductId;
+  initial_amount: number;
+  monthly_contribution: number;
+  term_value: number;
+  term_unit: InvestmentTermUnit;
+  custom_rate: number | null;
+  selic_rate: number;
+  cdi_rate: number;
+  ipca_rate: number;
+  tr_rate: number;
+  notes: string;
+  creator_name?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvestmentSimulationInput {
+  group_id: string | null;
+  title: string;
+  product_id: InvestmentProductId;
+  initial_amount: number;
+  monthly_contribution: number;
+  term_value: number;
+  term_unit: InvestmentTermUnit;
+  custom_rate: number | null;
+  selic_rate: number;
+  cdi_rate: number;
+  ipca_rate: number;
+  tr_rate: number;
+  notes?: string;
 }
 
 export interface MonthPeriod {

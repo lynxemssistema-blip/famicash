@@ -13,6 +13,8 @@ import type {
   GoalInput,
   GoalWithContributions,
   GroupPlanTier,
+  InvestmentSimulation,
+  InvestmentSimulationInput,
   MonthPeriod,
   PlanStatus,
   PlanTier,
@@ -152,4 +154,12 @@ export interface DataService {
   updateGoal(goalId: string, updates: Partial<Pick<Goal, 'title' | 'target_amount' | 'deadline' | 'status'>>): Promise<Goal>;
   deleteGoal(goalId: string): Promise<void>;
   contributeToGoal(userId: string, goalId: string, amount: number): Promise<GoalContribution>;
+
+  // Investment Simulations (Free, Personal private vs Group shared)
+  getInvestmentSimulations(userId: string, groupId: string | null): Promise<InvestmentSimulation[]>;
+  createInvestmentSimulation(
+    userId: string,
+    input: InvestmentSimulationInput
+  ): Promise<InvestmentSimulation>;
+  deleteInvestmentSimulation(simulationId: string): Promise<void>;
 }

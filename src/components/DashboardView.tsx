@@ -10,6 +10,7 @@ import {
   Plus,
   ReceiptText,
   Sparkles,
+  TrendingUp,
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -174,6 +175,31 @@ export function DashboardView({
             </div>
           </button>
         </div>
+
+        {/* Free Real Investments Simulator Shortcut */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('investments')}
+          className="mt-2 w-full rounded-2xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 hover:from-emerald-950 hover:to-teal-900 text-white px-3.5 py-2.5 flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition-all"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4 text-emerald-200" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-extrabold truncate">Simulador de Investimentos</p>
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold shrink-0">
+                  Novo • Grátis
+                </span>
+              </div>
+              <p className="text-[10px] text-emerald-100/90 truncate">
+                Compare Poupança, CDB, Tesouro e LCI/LCA com impostos reais
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-emerald-200 shrink-0" />
+        </button>
       </div>
 
       {/* Main Page Subscription Hiring / Management Card (Identical options for Free and Paid) */}

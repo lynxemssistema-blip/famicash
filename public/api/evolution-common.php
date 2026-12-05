@@ -186,6 +186,7 @@ function buildUniqueFamiCashMessage(
         'Estamos liberando o *FamiCash* para quem quer clareza no dinheiro do mês: sua conta individual fica 100% privada e os grupos ficam sempre organizados.',
         'Chega de notinha perdida ou conta errada no fim do mês! No *FamiCash* você organiza finanças pessoais e de grupos direto pelo celular.',
         'Quer saber para onde o dinheiro está indo sem complicação? O *FamiCash* traz Semáforo de Gastos, metas e espaço separado para você e sua família.',
+        'Novidade no *FamiCash*: agora além de controlar contas pessoais e grupos, você também simula quanto seu dinheiro rende na Poupança, CDB, Tesouro Direto e LCI/LCA com impostos reais.',
     ];
 
     $freeHooks = [

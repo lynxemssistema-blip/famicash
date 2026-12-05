@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  TrendingUp,
   Trophy,
   Users,
   Wallet,
@@ -173,6 +174,13 @@ const ADVANTAGES = [
     title: 'Permissões, Autoria Clara e Metas Juntas',
     description:
       'Convide por código ou WhatsApp, defina quem vê o saldo consolidado, confira quem lançou cada gasto e junte dinheiro em metas compartilhadas.',
+  },
+  {
+    icon: TrendingUp,
+    badge: 'Novidade Grátis',
+    title: 'Simulador Real de Investimentos + Guia Simples',
+    description:
+      'Compare Poupança, CDB, Tesouro Direto e LCI/LCA com IOF, Imposto de Renda e taxa B3 reais, salve cenários e compartilhe com seu grupo.',
   },
 ];
 

@@ -12,6 +12,7 @@ import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScree
 import { GoalFormModal } from './components/GoalFormModal';
 import { GroupActionModal } from './components/GroupActionModal';
 import { Header } from './components/Header';
+import { InvestmentsView } from './components/InvestmentsView';
 import { LedgerView } from './components/LedgerView';
 import { PlanningHubView } from './components/PlanningHubView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
@@ -382,6 +383,7 @@ function AppShell() {
             onOpenReconciliation={openReconciliationModal}
           />
         )}
+        {activeTab === 'investments' && <InvestmentsView />}
         {activeTab === 'family' && (
           <FamilyProfileView
             onOpenGroupAction={(mode = 'create') => openSpaceAction(mode)}

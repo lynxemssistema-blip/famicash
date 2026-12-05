@@ -18,6 +18,8 @@ import type {
   GoalContributionWithProfile,
   GoalInput,
   GoalWithContributions,
+  InvestmentSimulation,
+  InvestmentSimulationInput,
   MonthPeriod,
   PlanTier,
   Profile,
@@ -52,6 +54,7 @@ interface DemoStore {
   bankAccounts: BankAccount[];
   bankStatements: BankStatement[];
   scheduledItems: ScheduledItem[];
+  investmentSimulations?: InvestmentSimulation[];
   auditLogs: AuditLog[];
 }
 
@@ -524,6 +527,27 @@ function createInitialSeed(): DemoStore {
     bankAccounts,
     bankStatements: [],
     scheduledItems,
+    investmentSimulations: [
+      {
+        id: 'demo-sim-group-1',
+        user_id: DEMO_USERS.lucas,
+        group_id: groupId,
+        title: 'Reserva de Emergência da Família',
+        product_id: 'tesouro_selic',
+        initial_amount: 5000,
+        monthly_contribution: 400,
+        term_value: 2,
+        term_unit: 'years',
+        custom_rate: 0.05,
+        selic_rate: 13.75,
+        cdi_rate: 13.65,
+        ipca_rate: 4.63,
+        tr_rate: 0.1,
+        notes: 'Fundo de segurança compartilhado do grupo.',
+        created_at: now,
+        updated_at: now,
+      },
+    ],
     auditLogs: [
       {
         id: 'audit-seed-1',
@@ -1519,6 +1543,75 @@ export const demoService: DataService = {
     });
     saveStore(store);
     return { ...contrib };
+  },
+
+  async getInvestmentSimulations(
+    userId: string,
+    groupId: string | null
+  ): Promise<InvestmentSimulation[]> {
+    const store = loadStore();
+    const list = store.investmentSimulations ?? [];
+    return list
+      .filter((s) => (groupId ? s.group_id === groupId : s.group_id === null && s.user_id === userId))
+      .map((s) => {
+        const creator = store.profiles.find((p) => p.id === s.user_id);
+        return {
+          ...s,
+          creator_name: groupId ? creator?.full_name || 'Membro' : undefined,
+        };
+      })
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  },
+
+  async createInvestmentSimulation(
+    userId: string,
+    input: InvestmentSimulationInput
+  ): Promise<InvestmentSimulation> {
+    const store = loadStore();
+    if (input.group_id && !getMembership(store, userId, input.group_id)) {
+      throw new Error('Você não pertence a este grupo.');
+    }
+    const now = new Date().toISOString();
+    const sim: InvestmentSimulation = {
+      id: uuid(),
+      user_id: userId,
+      group_id: input.group_id,
+      title: input.title.trim(),
+      product_id: input.product_id,
+      initial_amount: Number(input.initial_amount ?? 0),
+      monthly_contribution: Number(input.monthly_contribution ?? 0),
+      term_value: Math.max(1, Math.round(Number(input.term_value ?? 1))),
+      term_unit: input.term_unit,
+      custom_rate:
+        input.custom_rate !== null && input.custom_rate !== undefined
+          ? Number(input.custom_rate)
+          : null,
+      selic_rate: Number(input.selic_rate ?? 13.75),
+      cdi_rate: Number(input.cdi_rate ?? 13.65),
+      ipca_rate: Number(input.ipca_rate ?? 4.63),
+      tr_rate: Number(input.tr_rate ?? 0.1),
+      notes: (input.notes ?? '').trim(),
+      created_at: now,
+      updated_at: now,
+    };
+    if (!store.investmentSimulations) {
+      store.investmentSimulations = [];
+    }
+    store.investmentSimulations.unshift(sim);
+    saveStore(store);
+    const creator = store.profiles.find((p) => p.id === userId);
+    return {
+      ...sim,
+      creator_name: input.group_id ? creator?.full_name || 'Membro' : undefined,
+    };
+  },
+
+  async deleteInvestmentSimulation(simulationId: string): Promise<void> {
+    const store = loadStore();
+    store.investmentSimulations = (store.investmentSimulations ?? []).filter(
+      (s) => s.id !== simulationId
+    );
+    saveStore(store);
   },
 
   async exportUserPersonalData(userId: string) {

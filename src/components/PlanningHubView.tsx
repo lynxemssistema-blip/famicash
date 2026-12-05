@@ -9,6 +9,7 @@ import {
   Plus,
   Repeat,
   Target,
+  TrendingUp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency, formatDateBR, getTodayISO } from '../lib/format';
@@ -60,7 +61,7 @@ export function PlanningHubView({
   onEditScheduledItem,
   onOpenReconciliation,
 }: PlanningHubViewProps) {
-  const { isSharedGroup, bankAccounts, scheduledItems, payScheduledItem, showToast } = useApp();
+  const { isSharedGroup, bankAccounts, scheduledItems, payScheduledItem, setActiveTab, showToast } = useApp();
   const [section, setSection] = useState<HubSection>('schedules');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [payingId, setPayingId] = useState<string | null>(null);
@@ -110,6 +111,27 @@ export function PlanningHubView({
 
   return (
     <div className="space-y-4">
+      <button
+        type="button"
+        onClick={() => setActiveTab('investments')}
+        className="w-full rounded-2xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <TrendingUp className="w-4 h-4 text-emerald-700 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-emerald-950 truncate">
+              Simulador e Guia de Investimentos (Grátis)
+            </p>
+            <p className="text-[10px] text-emerald-800 truncate">
+              Simule e salve projeções reais em CDB, Tesouro, LCI/LCA e Poupança
+            </p>
+          </div>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+          Abrir
+        </span>
+      </button>
+
       {/* Sub-navigation Tabs */}
       <div className="grid grid-cols-3 bg-slate-200/70 p-1 rounded-2xl text-xs font-bold">
         <button

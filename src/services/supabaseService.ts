@@ -86,6 +86,10 @@ import type {
   GoalInput,
   GoalWithContributions,
   GroupPlanTier,
+  InvestmentProductId,
+  InvestmentSimulation,
+  InvestmentSimulationInput,
+  InvestmentTermUnit,
   MonthPeriod,
   PlanStatus,
   PlanTier,
@@ -1403,6 +1407,147 @@ export const supabaseService: DataService = {
       .single();
     if (error) throw translateError(error, 'Erro ao registrar contribuição.');
     return { ...data, amount: Number(data.amount) };
+  },
+
+  async getInvestmentSimulations(
+    userId: string,
+    groupId: string | null
+  ): Promise<InvestmentSimulation[]> {
+    const client = requireClient();
+    let query = client
+      .from('investment_simulations')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === '42P01' || code === 'PGRST205') {
+        return [];
+      }
+      throw translateError(error, 'Erro ao carregar simulações de investimento.');
+    }
+
+    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    let creatorMap = new Map<string, string>();
+    if (groupId && rows.length > 0) {
+      const { data: memberProfiles } = await client
+        .from('group_member_directory')
+        .select('id, full_name');
+      creatorMap = new Map(
+        (memberProfiles ?? []).map((mp) => [
+          String((mp as Record<string, unknown>).id ?? ''),
+          String((mp as Record<string, unknown>).full_name ?? ''),
+        ])
+      );
+    }
+
+    return rows.map((r) => {
+      const uid = String(r.user_id ?? '');
+      return {
+        id: String(r.id),
+        user_id: uid,
+        group_id: r.group_id ? String(r.group_id) : null,
+        title: String(r.title ?? ''),
+        product_id: String(r.product_id ?? 'cdb') as InvestmentProductId,
+        initial_amount: Number(r.initial_amount ?? 0),
+        monthly_contribution: Number(r.monthly_contribution ?? 0),
+        term_value: Number(r.term_value ?? 12),
+        term_unit: String(r.term_unit ?? 'months') as InvestmentTermUnit,
+        custom_rate:
+          r.custom_rate !== null && r.custom_rate !== undefined
+            ? Number(r.custom_rate)
+            : null,
+        selic_rate: Number(r.selic_rate ?? 13.75),
+        cdi_rate: Number(r.cdi_rate ?? 13.65),
+        ipca_rate: Number(r.ipca_rate ?? 4.63),
+        tr_rate: Number(r.tr_rate ?? 0.1),
+        notes: String(r.notes ?? ''),
+        creator_name: groupId ? creatorMap.get(uid) || 'Membro do grupo' : undefined,
+        created_at: String(r.created_at ?? ''),
+        updated_at: String(r.updated_at ?? r.created_at ?? ''),
+      };
+    });
+  },
+
+  async createInvestmentSimulation(
+    userId: string,
+    input: InvestmentSimulationInput
+  ): Promise<InvestmentSimulation> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('investment_simulations')
+      .insert({
+        user_id: userId,
+        group_id: input.group_id,
+        title: input.title.trim(),
+        product_id: input.product_id,
+        initial_amount: Number(input.initial_amount ?? 0),
+        monthly_contribution: Number(input.monthly_contribution ?? 0),
+        term_value: Math.max(1, Math.round(Number(input.term_value ?? 1))),
+        term_unit: input.term_unit,
+        custom_rate:
+          input.custom_rate !== null && input.custom_rate !== undefined
+            ? Number(input.custom_rate)
+            : null,
+        selic_rate: Number(input.selic_rate ?? 13.75),
+        cdi_rate: Number(input.cdi_rate ?? 13.65),
+        ipca_rate: Number(input.ipca_rate ?? 4.63),
+        tr_rate: Number(input.tr_rate ?? 0.1),
+        notes: (input.notes ?? '').trim(),
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === '42P01' || code === 'PGRST205') {
+        throw new Error(
+          'Execute a migração 20261205_investment_simulations.sql no Supabase SQL Editor para salvar simulações na nuvem.'
+        );
+      }
+      throw translateError(error, 'Erro ao salvar simulação de investimento.');
+    }
+
+    const r = data as Record<string, unknown>;
+    return {
+      id: String(r.id),
+      user_id: String(r.user_id),
+      group_id: r.group_id ? String(r.group_id) : null,
+      title: String(r.title ?? ''),
+      product_id: String(r.product_id ?? 'cdb') as InvestmentProductId,
+      initial_amount: Number(r.initial_amount ?? 0),
+      monthly_contribution: Number(r.monthly_contribution ?? 0),
+      term_value: Number(r.term_value ?? 12),
+      term_unit: String(r.term_unit ?? 'months') as InvestmentTermUnit,
+      custom_rate:
+        r.custom_rate !== null && r.custom_rate !== undefined
+          ? Number(r.custom_rate)
+          : null,
+      selic_rate: Number(r.selic_rate ?? 13.75),
+      cdi_rate: Number(r.cdi_rate ?? 13.65),
+      ipca_rate: Number(r.ipca_rate ?? 4.63),
+      tr_rate: Number(r.tr_rate ?? 0.1),
+      notes: String(r.notes ?? ''),
+      created_at: String(r.created_at ?? ''),
+      updated_at: String(r.updated_at ?? r.created_at ?? ''),
+    };
+  },
+
+  async deleteInvestmentSimulation(simulationId: string): Promise<void> {
+    const client = requireClient();
+    const { error } = await client
+      .from('investment_simulations')
+      .delete()
+      .eq('id', simulationId);
+    if (error) throw translateError(error, 'Erro ao excluir simulação de investimento.');
   },
 
   async exportUserPersonalData(userId: string) {
