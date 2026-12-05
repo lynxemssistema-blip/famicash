@@ -176,4 +176,46 @@ describe('multi-account & shared group strict data separation', () => {
     expect(mariaPrivateTxs.map((t) => t.description)).toEqual(['Salário Privado Maria']);
     expect(mariaFestaTxs.map((t) => t.description)).toEqual(['Bolo Festa Americana']);
   });
+
+  it('enforces group member limit and allows Super Admin to grant long free/Pro access to users and groups', async () => {
+    const lucas = await demoService.signInWithPassword('lucas@familia.demo', '');
+    const freeGroup = await demoService.createGroup(lucas.id, 'Grupo Dupla', 500, 'group');
+    expect(freeGroup.group.max_members).toBe(2);
+
+    // 2nd member joins fine
+    await demoService.joinGroupByCode('demo-user-maria', freeGroup.group.invite_code);
+
+    // 3rd member is blocked by default 2-person cap
+    await expect(
+      demoService.joinGroupByCode('demo-user-pedro', freeGroup.group.invite_code)
+    ).rejects.toThrow(/atingiu o limite de 2 pessoas/i);
+
+    // Super Admin upgrades the group to 5-person package (or courtesy capacity) until 2028
+    const updatedGroup = await demoService.updateGroupAccessBySuperAdmin(freeGroup.group.id, {
+      plan_tier: 'group_5',
+      plan_status: 'active',
+      max_members: 5,
+      plan_expires_at: '2028-12-31T23:59:59.000Z',
+    });
+    expect(updatedGroup.plan_tier).toBe('group_5');
+    expect(updatedGroup.max_members).toBe(5);
+    expect(updatedGroup.plan_expires_at).toBe('2028-12-31T23:59:59.000Z');
+
+    // Now the 3rd member joins smoothly
+    const joinedId = await demoService.joinGroupByCode(
+      'demo-user-pedro',
+      freeGroup.group.invite_code
+    );
+    expect(joinedId).toBe(freeGroup.group.id);
+
+    // Super Admin grants extended courtesy Pro access to a specific user
+    const updatedMaria = await demoService.updateUserAccessBySuperAdmin('demo-user-maria', {
+      plan_tier: 'pro',
+      plan_status: 'active',
+      plan_expires_at: '2028-06-30T23:59:59.000Z',
+    });
+    expect(updatedMaria.plan_tier).toBe('pro');
+    expect(updatedMaria.plan_status).toBe('active');
+    expect(updatedMaria.plan_expires_at).toBe('2028-06-30T23:59:59.000Z');
+  });
 });

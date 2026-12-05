@@ -121,6 +121,93 @@ function httpJsonRequest(
     return ['status' => $status, 'body' => json_decode($raw, true), 'raw' => $raw];
 }
 
+/** @return array<string, array<string, mixed>> */
+function getAsaasPlanCatalog(): array
+{
+    return [
+        'pro_monthly' => [
+            'scope' => 'personal',
+            'tier' => 'pro',
+            'maxMembers' => 1,
+            'value' => 17.90,
+            'cycle' => 'MONTHLY',
+            'description' => 'FamiCash Pro Mensal',
+        ],
+        'pro_yearly' => [
+            'scope' => 'personal',
+            'tier' => 'pro',
+            'maxMembers' => 1,
+            'value' => 128.88,
+            'cycle' => 'YEARLY',
+            'description' => 'FamiCash Pro Anual (40% OFF)',
+        ],
+        'group_2_monthly' => [
+            'scope' => 'group',
+            'tier' => 'group_2',
+            'maxMembers' => 2,
+            'value' => 19.90,
+            'cycle' => 'MONTHLY',
+            'description' => 'FamiCash Grupo 2 Pessoas (Mensal)',
+        ],
+        'group_2_yearly' => [
+            'scope' => 'group',
+            'tier' => 'group_2',
+            'maxMembers' => 2,
+            'value' => 167.16,
+            'cycle' => 'YEARLY',
+            'description' => 'FamiCash Grupo 2 Pessoas (Anual 30% OFF)',
+        ],
+        'group_5_monthly' => [
+            'scope' => 'group',
+            'tier' => 'group_5',
+            'maxMembers' => 5,
+            'value' => 25.90,
+            'cycle' => 'MONTHLY',
+            'description' => 'FamiCash Grupo 5 Pessoas (Mensal)',
+        ],
+        'group_5_yearly' => [
+            'scope' => 'group',
+            'tier' => 'group_5',
+            'maxMembers' => 5,
+            'value' => 217.56,
+            'cycle' => 'YEARLY',
+            'description' => 'FamiCash Grupo 5 Pessoas (Anual 30% OFF)',
+        ],
+        'group_15_monthly' => [
+            'scope' => 'group',
+            'tier' => 'group_15',
+            'maxMembers' => 15,
+            'value' => 31.90,
+            'cycle' => 'MONTHLY',
+            'description' => 'FamiCash Pacote Amigos 15 Pessoas (Mensal)',
+        ],
+        'group_15_yearly' => [
+            'scope' => 'group',
+            'tier' => 'group_15',
+            'maxMembers' => 15,
+            'value' => 267.96,
+            'cycle' => 'YEARLY',
+            'description' => 'FamiCash Pacote Amigos 15 Pessoas (Anual 30% OFF)',
+        ],
+        'group_50_monthly' => [
+            'scope' => 'group',
+            'tier' => 'group_50',
+            'maxMembers' => 50,
+            'value' => 41.99,
+            'cycle' => 'MONTHLY',
+            'description' => 'FamiCash Pacote Amigos 50 Pessoas (Mensal)',
+        ],
+        'group_50_yearly' => [
+            'scope' => 'group',
+            'tier' => 'group_50',
+            'maxMembers' => 50,
+            'value' => 352.72,
+            'cycle' => 'YEARLY',
+            'description' => 'FamiCash Pacote Amigos 50 Pessoas (Anual 30% OFF)',
+        ],
+    ];
+}
+
 function supabaseAdminRequest(
     array $config,
     string $method,
@@ -398,12 +485,35 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
     $description = mb_substr(trim((string) ($payment['description'] ?? 'Recebimento Asaas')), 0, 90);
     $targetGroupName = trim((string) ($config['ASAAS_CUSTOMER_GROUP'] ?? 'famicash')) ?: 'famicash';
 
-    // 1. Descobrir se existe um usuário assinante do FamiCash associado
+    // 1. Descobrir se existe um usuário ou pacote de grupo do FamiCash associado
+    $catalog = getAsaasPlanCatalog();
     $subscriberUserId = null;
+    $targetGroupSubId = null;
     $planKey = 'pro_monthly';
-    if (preg_match('/^famicash_sub:([0-9a-f\-]{36}):(pro_monthly|pro_yearly)$/i', $externalRef, $m)) {
+
+    if (preg_match('/^famicash_grp:([0-9a-f\-]{36}):([0-9a-f\-]{36}):([a-z0-9_]+)$/i', $externalRef, $m)) {
+        $targetGroupSubId = $m[1];
+        $subscriberUserId = $m[2];
+        $planKey = strtolower($m[3]);
+    } elseif (preg_match('/^famicash_sub:([0-9a-f\-]{36}):([a-z0-9_]+)$/i', $externalRef, $m)) {
         $subscriberUserId = $m[1];
         $planKey = strtolower($m[2]);
+    }
+
+    if ($targetGroupSubId === null && $subscriptionId !== '') {
+        $grpBySub = supabaseAdminRequest(
+            $config,
+            'GET',
+            '/rest/v1/family_groups?asaas_subscription_id=eq.' . rawurlencode($subscriptionId) . '&select=id,plan_tier&limit=1'
+        );
+        if (is_array($grpBySub['body'][0] ?? null)) {
+            $targetGroupSubId = (string) $grpBySub['body'][0]['id'];
+            $existingTier = (string) ($grpBySub['body'][0]['plan_tier'] ?? '');
+            if (in_array($existingTier, ['group_2', 'group_5', 'group_15', 'group_50'], true)) {
+                $isAnnualDesc = $amount >= 100 || str_contains(mb_strtolower($description), 'anual');
+                $planKey = $existingTier . ($isAnnualDesc ? '_yearly' : '_monthly');
+            }
+        }
     }
 
     if ($subscriberUserId === null && $subscriptionId !== '') {
@@ -452,14 +562,58 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
         }
     }
 
-    // 2. Atualizar status do plano no perfil do assinante
+    // 2. Atualizar status do plano (Pacote de Grupo OU Plano Individual do assinante)
     $isPaid = in_array($status, ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'], true)
         || in_array($eventType, ['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'], true);
     $isOverdue = $status === 'OVERDUE' || $eventType === 'PAYMENT_OVERDUE';
     $isCanceled = in_array($status, ['REFUNDED', 'DELETED', 'REFUND_REQUESTED'], true)
         || in_array($eventType, ['PAYMENT_REFUNDED', 'PAYMENT_DELETED', 'SUBSCRIPTION_DELETED'], true);
 
-    if ($subscriberUserId !== null) {
+    if ($targetGroupSubId !== null) {
+        $planMeta = $catalog[$planKey] ?? null;
+        if (!$planMeta || ($planMeta['scope'] ?? '') !== 'group') {
+            $isAnnual = $amount >= 100 || str_contains(mb_strtolower($description), 'anual');
+            $planMeta = $catalog[$isAnnual ? 'group_2_yearly' : 'group_2_monthly'];
+        }
+        $isYearly = ($planMeta['cycle'] ?? 'MONTHLY') === 'YEARLY'
+            || str_ends_with($planKey, '_yearly')
+            || $amount >= 100
+            || str_contains(mb_strtolower($description), 'anual');
+
+        $groupPatch = [];
+        if ($subscriptionId !== '') {
+            $groupPatch['asaas_subscription_id'] = $subscriptionId;
+        }
+        if ($isPaid) {
+            $days = $isYearly ? '+1 year +3 days' : '+1 month +3 days';
+            $groupPatch['plan_tier'] = $planMeta['tier'];
+            $groupPatch['max_members'] = (int) $planMeta['maxMembers'];
+            $groupPatch['plan_status'] = 'active';
+            $groupPatch['plan_expires_at'] = gmdate('Y-m-d\TH:i:s\Z', strtotime($days));
+        } elseif ($isOverdue) {
+            $groupPatch['plan_status'] = 'past_due';
+        } elseif ($isCanceled) {
+            $groupPatch['plan_status'] = 'canceled';
+        }
+
+        if (!empty($groupPatch)) {
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/family_groups?id=eq.' . rawurlencode($targetGroupSubId),
+                $groupPatch
+            );
+        }
+
+        if ($subscriberUserId !== null && $customerId !== '') {
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/profiles?id=eq.' . rawurlencode($subscriberUserId),
+                ['asaas_customer_id' => $customerId]
+            );
+        }
+    } elseif ($subscriberUserId !== null) {
         if ($amount >= 100 || str_contains(mb_strtolower($description), 'anual')) {
             $planKey = 'pro_yearly';
         }
@@ -496,6 +650,7 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
             'asaas_subscription_id' => $subscriptionId ?: null,
             'asaas_customer_id' => $customerId ?: null,
             'user_id' => $subscriberUserId,
+            'group_id' => $targetGroupSubId,
             'event_type' => $eventType,
             'billing_type' => $billingType,
             'status' => $status,
@@ -517,6 +672,7 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
     $passesGroup = true;
     if ($onlyGroupFilter) {
         $passesGroup = str_starts_with($externalRef, 'famicash_sub:')
+            || str_starts_with($externalRef, 'famicash_grp:')
             || ($asaasCustomer !== null && customerBelongsToGroup($asaasCustomer, $targetGroupName));
     }
 

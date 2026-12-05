@@ -66,6 +66,7 @@ import type {
   GoalContributionWithProfile,
   GoalInput,
   GoalWithContributions,
+  GroupPlanTier,
   MonthPeriod,
   PlanStatus,
   PlanTier,
@@ -79,7 +80,38 @@ import type {
   TransactionWithRelations,
   UserGroupMembership,
 } from '../types/database';
-import type { AuthUser, DataService } from './dataService';
+import type { AuthUser, DataService, GroupAccessUpdate, UserAccessUpdate } from './dataService';
+
+function mapGroupRecord(
+  rawGroup: Record<string, unknown>,
+  fallbackUserId = ''
+): FamilyGroup {
+  const spaceKind = (rawGroup.space_kind as SpaceKind) ?? 'group';
+  return {
+    id: String(rawGroup.id),
+    name: String(rawGroup.name ?? ''),
+    invite_code: String(rawGroup.invite_code ?? ''),
+    owner_id: String(rawGroup.owner_id ?? ''),
+    monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+    space_kind: spaceKind,
+    hidden_category_ids: resolveHiddenCategoryIds(
+      rawGroup.hidden_category_ids,
+      fallbackUserId,
+      String(rawGroup.id)
+    ),
+    plan_tier: ((rawGroup.plan_tier as GroupPlanTier) ?? 'free'),
+    plan_status: ((rawGroup.plan_status as PlanStatus) ?? 'active'),
+    plan_expires_at: rawGroup.plan_expires_at ? String(rawGroup.plan_expires_at) : null,
+    max_members:
+      rawGroup.max_members !== null && rawGroup.max_members !== undefined
+        ? Number(rawGroup.max_members)
+        : 2,
+    asaas_subscription_id: rawGroup.asaas_subscription_id
+      ? String(rawGroup.asaas_subscription_id)
+      : null,
+    created_at: String(rawGroup.created_at ?? ''),
+  };
+}
 
 function requireClient() {
   if (!supabase) {
@@ -363,19 +395,44 @@ export const supabaseService: DataService = {
   },
 
   async setUserPlanTier(targetUserId: string, planTier: PlanTier): Promise<Profile> {
+    return this.updateUserAccessBySuperAdmin(targetUserId, {
+      plan_tier: planTier,
+      plan_status: 'active',
+      plan_expires_at: null,
+    });
+  },
+
+  async updateUserAccessBySuperAdmin(targetUserId: string, access: UserAccessUpdate): Promise<Profile> {
     const client = requireClient();
     const { data, error } = await client
       .from('profiles')
       .update({
-        plan_tier: planTier,
-        plan_status: 'active',
-        plan_expires_at: null,
+        plan_tier: access.plan_tier,
+        plan_status: access.plan_status,
+        plan_expires_at: access.plan_expires_at,
       })
       .eq('id', targetUserId)
       .select('*')
       .single();
-    if (error) throw translateError(error, 'Erro ao alterar plano do usuário.');
+    if (error) throw translateError(error, 'Erro ao atualizar acesso do usuário.');
     return mapProfileRecord(data as Record<string, unknown>, targetUserId);
+  },
+
+  async updateGroupAccessBySuperAdmin(groupId: string, access: GroupAccessUpdate): Promise<FamilyGroup> {
+    const client = requireClient();
+    const { data, error } = await client
+      .from('family_groups')
+      .update({
+        plan_tier: access.plan_tier,
+        plan_status: access.plan_status,
+        max_members: Math.max(1, Math.round(access.max_members)),
+        plan_expires_at: access.plan_expires_at,
+      })
+      .eq('id', groupId)
+      .select('*')
+      .single();
+    if (error) throw translateError(error, 'Erro ao atualizar pacote e validade do grupo.');
+    return mapGroupRecord(data as Record<string, unknown>);
   },
 
   async getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]> {
@@ -397,17 +454,7 @@ export const supabaseService: DataService = {
         return sk === 'group' || String(rawGroup.owner_id) === userId;
       })
       .map((rawGroup) => {
-        const spaceKind = ((rawGroup as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
-        const group: FamilyGroup = {
-          ...(rawGroup as FamilyGroup),
-          monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
-          space_kind: spaceKind,
-          hidden_category_ids: resolveHiddenCategoryIds(
-            (rawGroup as Record<string, unknown>).hidden_category_ids,
-            userId,
-            String(rawGroup.id)
-          ),
-        };
+        const group = mapGroupRecord(rawGroup as Record<string, unknown>, userId);
         const existing = memberMap.get(group.id);
         const membership: FamilyMember = existing ?? {
           id: `super-admin-${group.id}`,
@@ -476,8 +523,6 @@ export const supabaseService: DataService = {
       })
       .map((row: Record<string, unknown>) => {
         const rawGroup = row.family_groups as FamilyGroup;
-        const spaceKind =
-          ((rawGroup as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
         const membership: FamilyMember = {
           id: String(row.id),
           group_id: String(row.group_id),
@@ -486,16 +531,7 @@ export const supabaseService: DataService = {
           can_view_group_balance: Boolean(row.can_view_group_balance),
           joined_at: String(row.joined_at),
         };
-        const group: FamilyGroup = {
-          ...rawGroup,
-          monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
-          space_kind: spaceKind,
-          hidden_category_ids: resolveHiddenCategoryIds(
-            (rawGroup as unknown as Record<string, unknown>).hidden_category_ids,
-            userId,
-            String(rawGroup.id)
-          ),
-        };
+        const group = mapGroupRecord(rawGroup as unknown as Record<string, unknown>, userId);
         return { group, membership };
       });
   },
@@ -561,13 +597,7 @@ export const supabaseService: DataService = {
     if (memberError) throw translateError(memberError, 'Espaço criado, mas erro ao carregar permissão.');
 
     return {
-      group: {
-        ...group,
-        monthly_budget_limit: Number(group.monthly_budget_limit ?? 0),
-        space_kind:
-          ((group as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? spaceKind,
-        hidden_category_ids: resolveHiddenCategoryIds(group.hidden_category_ids, userId, String(group.id)),
-      },
+      group: mapGroupRecord(group as unknown as Record<string, unknown>, userId),
       membership,
     };
   },
@@ -590,13 +620,7 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar grupo.');
-    return {
-      ...data,
-      monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
-      space_kind:
-        ((data as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? 'group',
-      hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, '', String(data.id)),
-    };
+    return mapGroupRecord(data as unknown as Record<string, unknown>);
   },
 
   async regenerateInviteCode(groupId: string): Promise<string> {

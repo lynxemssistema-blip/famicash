@@ -1,6 +1,7 @@
 import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
+import { FREE_GROUP_MAX_MEMBERS, getEffectiveGroupMaxMembers } from '../lib/plans';
 import type {
   AuditLog,
   BankAccount,
@@ -28,7 +29,7 @@ import type {
   TransactionWithRelations,
   UserGroupMembership,
 } from '../types/database';
-import type { AuthUser, DataService } from './dataService';
+import type { AuthUser, DataService, GroupAccessUpdate, UserAccessUpdate } from './dataService';
 
 const STORAGE_KEY = 'famicash_demo_store_v1';
 
@@ -122,6 +123,10 @@ function createInitialSeed(): DemoStore {
       invite_code: 'FAM-8492',
       owner_id: DEMO_USERS.lucas,
       monthly_budget_limit: 6500,
+      space_kind: 'group',
+      plan_tier: 'group_5',
+      plan_status: 'active',
+      max_members: 5,
       created_at: now,
     },
   ];
@@ -755,17 +760,40 @@ export const demoService: DataService = {
   },
 
   async setUserPlanTier(targetUserId: string, planTier: PlanTier): Promise<Profile> {
+    return this.updateUserAccessBySuperAdmin(targetUserId, {
+      plan_tier: planTier,
+      plan_status: 'active',
+      plan_expires_at: null,
+    });
+  },
+
+  async updateUserAccessBySuperAdmin(targetUserId: string, access: UserAccessUpdate): Promise<Profile> {
     const store = loadStore();
     const idx = store.profiles.findIndex((p) => p.id === targetUserId);
     if (idx === -1) throw new Error('Perfil não encontrado.');
     store.profiles[idx] = {
       ...store.profiles[idx],
-      plan_tier: planTier,
-      plan_status: 'active',
-      plan_expires_at: null,
+      plan_tier: access.plan_tier,
+      plan_status: access.plan_status,
+      plan_expires_at: access.plan_expires_at,
     };
     saveStore(store);
     return { ...store.profiles[idx] };
+  },
+
+  async updateGroupAccessBySuperAdmin(groupId: string, access: GroupAccessUpdate): Promise<FamilyGroup> {
+    const store = loadStore();
+    const idx = store.groups.findIndex((g) => g.id === groupId);
+    if (idx === -1) throw new Error('Grupo não encontrado.');
+    store.groups[idx] = {
+      ...store.groups[idx],
+      plan_tier: access.plan_tier,
+      plan_status: access.plan_status,
+      max_members: Math.max(1, Math.round(access.max_members)),
+      plan_expires_at: access.plan_expires_at,
+    };
+    saveStore(store);
+    return { ...store.groups[idx] };
   },
 
   async getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]> {
@@ -843,6 +871,9 @@ export const demoService: DataService = {
       owner_id: userId,
       monthly_budget_limit: monthlyBudgetLimit,
       space_kind: spaceKind,
+      plan_tier: 'free',
+      plan_status: 'active',
+      max_members: spaceKind === 'personal' ? 1 : FREE_GROUP_MAX_MEMBERS,
       created_at: new Date().toISOString(),
     };
     const membership: FamilyMember = {
@@ -881,6 +912,15 @@ export const demoService: DataService = {
     }
     const existing = getMembership(store, userId, group.id);
     if (!existing) {
+      const currentProfile = store.profiles.find((p) => p.id === userId);
+      const isSuper = Boolean(currentProfile?.is_super_admin);
+      const memberCount = store.members.filter((m) => m.group_id === group.id).length;
+      const limit = getEffectiveGroupMaxMembers(group, 'supabase');
+      if (memberCount >= limit && !isSuper) {
+        throw new Error(
+          `Este grupo atingiu o limite de ${limit} pessoas do pacote atual. O administrador pode assinar um pacote maior (2, 5, 15 ou 50 pessoas).`
+        );
+      }
       store.members.push({
         id: uuid(),
         group_id: group.id,

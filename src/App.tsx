@@ -22,6 +22,7 @@ import { Toast } from './components/Toast';
 import { WorkspaceSelectionScreen } from './components/WorkspaceSelectionScreen';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
+import { isBillingPlanKey } from './lib/plans';
 import type { ReportFilter } from './lib/reports';
 import type {
   BankAccount,
@@ -57,6 +58,7 @@ function AppShell() {
   );
   const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
   const [subscriptionInitialPlan, setSubscriptionInitialPlan] = useState<BillingPlanKey>('pro_yearly');
+  const [subscriptionGroupId, setSubscriptionGroupId] = useState<string | null>(null);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
@@ -67,9 +69,10 @@ function AppShell() {
   useEffect(() => {
     if (!user || mustChangePassword) return;
     const pendingPlan = window.sessionStorage.getItem('famicash_pending_plan');
-    if (pendingPlan === 'pro_monthly' || pendingPlan === 'pro_yearly') {
+    if (isBillingPlanKey(pendingPlan)) {
       window.sessionStorage.removeItem('famicash_pending_plan');
       setSubscriptionInitialPlan(pendingPlan);
+      setSubscriptionGroupId(null);
       setUpgradeReason(null);
       setSubscriptionModalOpen(true);
     }
@@ -100,8 +103,13 @@ function AppShell() {
     setGroupActionOpen(true);
   }
 
-  function openSubscription(plan: BillingPlanKey = 'pro_yearly', reason: string | null = null) {
+  function openSubscription(
+    plan: BillingPlanKey = 'pro_yearly',
+    reason: string | null = null,
+    groupId: string | null = null
+  ) {
     setSubscriptionInitialPlan(plan);
+    setSubscriptionGroupId(groupId);
     setUpgradeReason(reason);
     setSubscriptionModalOpen(true);
   }
@@ -128,9 +136,11 @@ function AppShell() {
         <SubscriptionModal
           open={subscriptionModalOpen}
           initialPlan={subscriptionInitialPlan}
+          initialGroupId={subscriptionGroupId}
           reason={upgradeReason}
           onClose={() => {
             setSubscriptionModalOpen(false);
+            setSubscriptionGroupId(null);
             setUpgradeReason(null);
           }}
         />
@@ -227,7 +237,7 @@ function AppShell() {
             onScanReceiptFile={openScanReceipt}
             onOpenReconciliation={openReconciliationModal}
             onOpenReports={() => openReports()}
-            onOpenSubscription={(plan) => openSubscription(plan)}
+            onOpenSubscription={(plan, groupId) => openSubscription(plan, null, groupId ?? null)}
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
@@ -256,7 +266,7 @@ function AppShell() {
         {activeTab === 'family' && (
           <FamilyProfileView
             onOpenGroupAction={(mode = 'create') => openSpaceAction(mode)}
-            onOpenSubscription={(plan) => openSubscription(plan)}
+            onOpenSubscription={(plan, groupId) => openSubscription(plan, null, groupId ?? null)}
           />
         )}
       </main>
@@ -324,9 +334,11 @@ function AppShell() {
       <SubscriptionModal
         open={subscriptionModalOpen}
         initialPlan={subscriptionInitialPlan}
+        initialGroupId={subscriptionGroupId}
         reason={upgradeReason}
         onClose={() => {
           setSubscriptionModalOpen(false);
+          setSubscriptionGroupId(null);
           setUpgradeReason(null);
         }}
       />

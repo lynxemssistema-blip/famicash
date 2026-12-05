@@ -35,23 +35,12 @@ try {
     }
 
     $plan = (string) ($input['plan'] ?? 'pro_monthly');
+    $groupId = trim((string) ($input['groupId'] ?? ''));
     $billingType = strtoupper(trim((string) ($input['billingType'] ?? 'PIX')));
     $cpfCnpj = cleanCpfCnpj((string) ($input['cpfCnpj'] ?? ''));
     $phone = cleanCpfCnpj((string) ($input['phone'] ?? ''));
 
-    // Preços autoritativos no servidor: R$ 17,90/mês e 40% OFF no anual (R$ 128,88/ano)
-    $plans = [
-        'pro_monthly' => [
-            'value' => 17.90,
-            'cycle' => 'MONTHLY',
-            'description' => 'FamiCash Pro Mensal',
-        ],
-        'pro_yearly' => [
-            'value' => 128.88,
-            'cycle' => 'YEARLY',
-            'description' => 'FamiCash Pro Anual (40% OFF)',
-        ],
-    ];
+    $plans = getAsaasPlanCatalog();
 
     if (!isset($plans[$plan])) {
         http_response_code(400);
@@ -72,6 +61,41 @@ try {
     }
 
     $selectedPlan = $plans[$plan];
+    $isGroupPlan = ($selectedPlan['scope'] ?? 'personal') === 'group';
+    $groupRow = null;
+
+    if ($isGroupPlan) {
+        if (!preg_match('/^[0-9a-f\-]{36}$/i', $groupId)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Selecione um grupo válido para assinar este pacote.']);
+            exit;
+        }
+        $grpRes = supabaseAdminRequest(
+            $config,
+            'GET',
+            '/rest/v1/family_groups?id=eq.' . rawurlencode($groupId) . '&select=id,name,owner_id,space_kind,plan_tier,plan_status,plan_expires_at&limit=1'
+        );
+        $groupRow = is_array($grpRes['body'][0] ?? null) ? $grpRes['body'][0] : null;
+        if (!$groupRow || (($groupRow['space_kind'] ?? 'group') !== 'group')) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Grupo compartilhado não encontrado.']);
+            exit;
+        }
+        $isSuperAdminUser = !empty($auth['profile']['is_super_admin']);
+        if (!$isSuperAdminUser && (string) ($groupRow['owner_id'] ?? '') !== $auth['userId']) {
+            $memRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/family_members?group_id=eq.' . rawurlencode($groupId) . '&user_id=eq.' . rawurlencode($auth['userId']) . '&select=id&limit=1'
+            );
+            if (empty($memRes['body'][0])) {
+                http_response_code(403);
+                echo json_encode(['error' => 'Você não participa deste grupo.']);
+                exit;
+            }
+        }
+    }
+
     $fullName = trim((string) ($auth['profile']['full_name'] ?? '')) ?: 'Assinante FamiCash';
 
     // 1. Criar ou atualizar cliente SEMPRE no grupo "famicash"
@@ -85,14 +109,21 @@ try {
     );
 
     // 2. Criar assinatura recorrente no Asaas
-    $externalReference = 'famicash_sub:' . $auth['userId'] . ':' . $plan;
+    $externalReference = $isGroupPlan
+        ? ('famicash_grp:' . $groupId . ':' . $auth['userId'] . ':' . $plan)
+        : ('famicash_sub:' . $auth['userId'] . ':' . $plan);
+
+    $subDescription = $isGroupPlan && $groupRow
+        ? mb_substr($selectedPlan['description'] . ' • ' . trim((string) $groupRow['name']), 0, 90)
+        : $selectedPlan['description'];
+
     $subRes = asaasRequest($config, 'POST', '/subscriptions', [
         'customer' => $customerId,
         'billingType' => $billingType,
         'value' => $selectedPlan['value'],
         'nextDueDate' => date('Y-m-d'),
         'cycle' => $selectedPlan['cycle'],
-        'description' => $selectedPlan['description'],
+        'description' => $subDescription,
         'externalReference' => $externalReference,
     ]);
 
@@ -105,16 +136,38 @@ try {
 
     $subscriptionId = (string) $subRes['body']['id'];
 
-    supabaseAdminRequest(
-        $config,
-        'PATCH',
-        '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
-        [
-            'asaas_customer_id' => $customerId,
-            'asaas_subscription_id' => $subscriptionId,
-            'plan_status' => 'pending',
-        ]
-    );
+    if ($isGroupPlan && $groupRow) {
+        $grpPatch = ['asaas_subscription_id' => $subscriptionId];
+        $hasActivePaid = (($groupRow['plan_tier'] ?? 'free') !== 'free')
+            && (($groupRow['plan_status'] ?? 'active') === 'active')
+            && (empty($groupRow['plan_expires_at']) || strtotime((string) $groupRow['plan_expires_at']) > time());
+        if (!$hasActivePaid) {
+            $grpPatch['plan_status'] = 'pending';
+        }
+        supabaseAdminRequest(
+            $config,
+            'PATCH',
+            '/rest/v1/family_groups?id=eq.' . rawurlencode($groupId),
+            $grpPatch
+        );
+        supabaseAdminRequest(
+            $config,
+            'PATCH',
+            '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
+            ['asaas_customer_id' => $customerId]
+        );
+    } else {
+        supabaseAdminRequest(
+            $config,
+            'PATCH',
+            '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
+            [
+                'asaas_customer_id' => $customerId,
+                'asaas_subscription_id' => $subscriptionId,
+                'plan_status' => 'pending',
+            ]
+        );
+    }
 
     // 3. Buscar primeira cobrança gerada pela assinatura
     $paymentsRes = asaasRequest(
@@ -151,6 +204,7 @@ try {
         'subscriptionId' => $subscriptionId,
         'paymentId' => $paymentId,
         'plan' => $plan,
+        'groupId' => $isGroupPlan ? $groupId : null,
         'value' => $selectedPlan['value'],
         'billingType' => $billingType,
         'invoiceUrl' => $invoiceUrl,

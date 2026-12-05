@@ -1,9 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { addMonthsToISO, formatMonthYear, getCurrentMonthPeriod, getTodayISO, shiftMonthPeriod } from '../lib/format';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { isProPlanActive } from '../lib/plans';
+import {
+  FREE_GROUP_MAX_MEMBERS,
+  getEffectiveGroupMaxMembers,
+  getGroupPlanTierLabel,
+  hasProAccessInWorkspace,
+  isGroupPlanActive,
+  isProPlanActive,
+} from '../lib/plans';
 import { syncCustomerToAsaas } from '../services/asaasService';
-import type { AuthUser, DataService } from '../services/dataService';
+import type { AuthUser, DataService, GroupAccessUpdate, UserAccessUpdate } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
 import { supabaseService } from '../services/supabaseService';
 import type {
@@ -100,7 +107,10 @@ interface AppContextValue {
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
   isSuperAdmin: boolean;
+  isPersonalPro: boolean;
+  isGroupPro: boolean;
   isPro: boolean;
+  activeGroupMaxMembers: number;
   mustChangePassword: boolean;
   canViewGroupBalance: boolean;
   allProfiles: Profile[];
@@ -135,7 +145,10 @@ interface AppContextValue {
   // Data operations
   refreshWorkspaceData: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  refreshGroups: () => Promise<void>;
   setUserPlanBySuperAdmin: (targetUserId: string, planTier: PlanTier) => Promise<void>;
+  updateUserAccessBySuperAdmin: (targetUserId: string, access: UserAccessUpdate) => Promise<void>;
+  updateGroupAccessBySuperAdmin: (groupId: string, access: GroupAccessUpdate) => Promise<void>;
   updateProfile: (
     updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
   ) => Promise<void>;
@@ -317,7 +330,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [rawCategories, hiddenCategoryIds]);
 
   const isSuperAdmin = Boolean(profile?.is_super_admin);
-  const isPro = isProPlanActive(profile, mode);
+  const activeSharedGroupObj =
+    isSharedGroup && workspace.type === 'group' ? workspace.group : null;
+  const isPersonalPro = isProPlanActive(profile, mode);
+  const isGroupPro = isGroupPlanActive(activeSharedGroupObj, mode);
+  const isPro = hasProAccessInWorkspace(profile, activeSharedGroupObj, mode);
+  const activeGroupMaxMembers = activeSharedGroupObj
+    ? getEffectiveGroupMaxMembers(activeSharedGroupObj, mode)
+    : FREE_GROUP_MAX_MEMBERS;
   const mustChangePassword = Boolean(profile?.must_change_password);
   const isGroupAdmin =
     isSuperAdmin || (workspace.type === 'group' && workspace.membership.role === 'admin');
@@ -759,23 +779,93 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }, [user, service]);
 
-  const setUserPlanBySuperAdmin = useCallback(
-    async (targetUserId: string, planTier: PlanTier) => {
-      if (!isSuperAdmin || !service.setUserPlanTier) {
-        throw new Error('Apenas o Super Admin pode alterar planos manualmente.');
+  const refreshGroups = useCallback(async () => {
+    if (!user) return;
+    const updatedGroups = isSuperAdmin
+      ? await service.getAllGroupsForSuperAdmin(user.id)
+      : await service.getUserGroups(user.id);
+    setGroups(updatedGroups);
+  }, [user, isSuperAdmin, service]);
+
+  const updateUserAccessBySuperAdmin = useCallback(
+    async (targetUserId: string, access: UserAccessUpdate) => {
+      if (!isSuperAdmin || !user) {
+        throw new Error('Apenas o Super Admin pode gerenciar o acesso de outros usuários.');
       }
-      const updated = await service.setUserPlanTier(targetUserId, planTier);
+      const updated = await service.updateUserAccessBySuperAdmin(targetUserId, access);
       setAllProfiles((prev) => prev.map((p) => (p.id === targetUserId ? updated : p)));
-      if (user?.id === targetUserId) {
+      if (user.id === targetUserId) {
         setProfile(updated);
       }
+      await service
+        .recordAuditLog({
+          userId: user.id,
+          actorEmail: profile?.email ?? user.email,
+          actorName: profile?.full_name ?? '',
+          action: 'super_admin_user_access_updated',
+          entityType: 'profiles',
+          entityId: targetUserId,
+          summary: `Definiu acesso de ${updated.full_name || updated.email}: ${
+            access.plan_tier === 'pro' ? 'Pro' : 'Grátis'
+          } (${access.plan_status})`,
+          metadata: { ...access },
+        })
+        .catch(() => undefined);
+      await refreshAuditLogs();
       showToast(
-        `Plano de ${updated.full_name || updated.email} alterado para ${
-          planTier === 'pro' ? 'Pro' : 'Grátis'
-        }.`
+        `Acesso de ${updated.full_name || updated.email} atualizado (${
+          access.plan_tier === 'pro' ? 'Pro' : 'Grátis'
+        }).`
       );
     },
-    [isSuperAdmin, service, user?.id, showToast]
+    [isSuperAdmin, user, profile?.email, profile?.full_name, service, refreshAuditLogs, showToast]
+  );
+
+  const setUserPlanBySuperAdmin = useCallback(
+    async (targetUserId: string, planTier: PlanTier) => {
+      await updateUserAccessBySuperAdmin(targetUserId, {
+        plan_tier: planTier,
+        plan_status: 'active',
+        plan_expires_at: null,
+      });
+    },
+    [updateUserAccessBySuperAdmin]
+  );
+
+  const updateGroupAccessBySuperAdmin = useCallback(
+    async (groupId: string, access: GroupAccessUpdate) => {
+      if (!isSuperAdmin || !user) {
+        throw new Error('Apenas o Super Admin pode alterar pacotes e prazos de grupos.');
+      }
+      const updated = await service.updateGroupAccessBySuperAdmin(groupId, access);
+      setGroups((prev) =>
+        prev.map((item) =>
+          item.group.id === groupId ? { ...item, group: { ...item.group, ...updated } } : item
+        )
+      );
+      await service
+        .recordAuditLog({
+          userId: user.id,
+          actorEmail: profile?.email ?? user.email,
+          actorName: profile?.full_name ?? '',
+          groupId,
+          action: 'super_admin_group_access_updated',
+          entityType: 'family_groups',
+          entityId: groupId,
+          summary: `Definiu pacote do grupo "${updated.name}": ${getGroupPlanTierLabel(
+            updated.plan_tier
+          )} (até ${updated.max_members ?? 2} pessoas, ${updated.plan_status})`,
+          metadata: { ...access },
+        })
+        .catch(() => undefined);
+      await refreshAuditLogs();
+      showToast(
+        `Acesso do grupo "${updated.name}" atualizado: ${getGroupPlanTierLabel(
+          updated.plan_tier
+        )} (até ${updated.max_members ?? 2} pessoas).`
+      );
+    },
+    [isSuperAdmin, user, profile?.email, profile?.full_name, service, refreshAuditLogs, showToast]
   );
 
   const updateProfile = useCallback(
@@ -1514,7 +1604,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toast,
     isGroupAdmin,
     isSuperAdmin,
+    isPersonalPro,
+    isGroupPro,
     isPro,
+    activeGroupMaxMembers,
     mustChangePassword,
     canViewGroupBalance,
     allProfiles,
@@ -1540,7 +1633,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshAuditLogs,
     refreshWorkspaceData,
     refreshProfile,
+    refreshGroups,
     setUserPlanBySuperAdmin,
+    updateUserAccessBySuperAdmin,
+    updateGroupAccessBySuperAdmin,
     updateProfile,
     createPersonalAccount,
     createGroup,

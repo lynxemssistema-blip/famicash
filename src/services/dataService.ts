@@ -11,7 +11,9 @@ import type {
   GoalContribution,
   GoalInput,
   GoalWithContributions,
+  GroupPlanTier,
   MonthPeriod,
+  PlanStatus,
   PlanTier,
   Profile,
   ScheduledItem,
@@ -23,6 +25,19 @@ import type {
   TransactionWithRelations,
   UserGroupMembership,
 } from '../types/database';
+
+export interface UserAccessUpdate {
+  plan_tier: PlanTier;
+  plan_status: PlanStatus;
+  plan_expires_at: string | null;
+}
+
+export interface GroupAccessUpdate {
+  plan_tier: GroupPlanTier;
+  plan_status: PlanStatus;
+  max_members: number;
+  plan_expires_at: string | null;
+}
 
 export interface AuthUser {
   id: string;
@@ -43,10 +58,12 @@ export interface DataService {
   signOut(): Promise<void>;
   onAuthStateChange(callback: (user: AuthUser | null) => void): () => void;
 
-  // Profile
+  // Profile & Super Admin Access Control
   getProfile(userId: string): Promise<Profile>;
   updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
   setUserPlanTier?(targetUserId: string, planTier: PlanTier): Promise<Profile>;
+  updateUserAccessBySuperAdmin(targetUserId: string, access: UserAccessUpdate): Promise<Profile>;
+  updateGroupAccessBySuperAdmin(groupId: string, access: GroupAccessUpdate): Promise<FamilyGroup>;
 
   // Super Admin
   getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]>;

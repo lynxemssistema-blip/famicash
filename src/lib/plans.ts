@@ -1,4 +1,4 @@
-import type { BillingPlanKey, Profile } from '../types/database';
+import type { BillingPlanKey, FamilyGroup, GroupPlanTier, Profile } from '../types/database';
 
 export const PRO_MONTHLY_PRICE = 17.9;
 export const PRO_ANNUAL_DISCOUNT_PERCENT = 40;
@@ -9,19 +9,133 @@ export const PRO_YEARLY_MONTHLY_EQUIV = Math.round((PRO_YEARLY_PRICE / 12) * 100
 export const PRO_YEARLY_SAVINGS = Math.round((PRO_YEARLY_FULL_PRICE - PRO_YEARLY_PRICE) * 100) / 100; // 85.92
 export const FREE_MAX_GROUPS = 1;
 
+export const FREE_GROUP_MAX_MEMBERS = 2;
+export const GROUP_ANNUAL_DISCOUNT_PERCENT = 30;
+
+export interface GroupPackageSpec {
+  tier: Exclude<GroupPlanTier, 'free'>;
+  title: string;
+  shortTitle: string;
+  maxMembers: number;
+  monthlyPrice: number;
+  yearlyFullPrice: number;
+  yearlyPrice: number;
+  yearlyMonthlyEquiv: number;
+  yearlySavings: number;
+  monthlyKey: BillingPlanKey;
+  yearlyKey: BillingPlanKey;
+  description: string;
+}
+
+function buildGroupPackage(spec: {
+  tier: Exclude<GroupPlanTier, 'free'>;
+  title: string;
+  shortTitle: string;
+  maxMembers: number;
+  monthlyPrice: number;
+  monthlyKey: BillingPlanKey;
+  yearlyKey: BillingPlanKey;
+  description: string;
+}): GroupPackageSpec {
+  const yearlyFullPrice = Math.round(spec.monthlyPrice * 12 * 100) / 100;
+  const yearlyPrice =
+    Math.round(yearlyFullPrice * (1 - GROUP_ANNUAL_DISCOUNT_PERCENT / 100) * 100) / 100;
+  const yearlyMonthlyEquiv = Math.round((yearlyPrice / 12) * 100) / 100;
+  const yearlySavings = Math.round((yearlyFullPrice - yearlyPrice) * 100) / 100;
+  return {
+    ...spec,
+    yearlyFullPrice,
+    yearlyPrice,
+    yearlyMonthlyEquiv,
+    yearlySavings,
+  };
+}
+
+export const GROUP_PACKAGES: GroupPackageSpec[] = [
+  buildGroupPackage({
+    tier: 'group_2',
+    title: 'Pacote 2 Pessoas',
+    shortTitle: '2 Pessoas',
+    maxMembers: 2,
+    monthlyPrice: 19.9,
+    monthlyKey: 'group_2_monthly',
+    yearlyKey: 'group_2_yearly',
+    description: 'Ideal para casal ou dupla com todos os recursos Pro no grupo.',
+  }),
+  buildGroupPackage({
+    tier: 'group_5',
+    title: 'Pacote 5 Pessoas',
+    shortTitle: '5 Pessoas',
+    maxMembers: 5,
+    monthlyPrice: 25.9,
+    monthlyKey: 'group_5_monthly',
+    yearlyKey: 'group_5_yearly',
+    description: 'Perfeito para família, república ou pequeno grupo.',
+  }),
+  buildGroupPackage({
+    tier: 'group_15',
+    title: 'Pacote Amigos 15 Pessoas',
+    shortTitle: 'Amigos 15',
+    maxMembers: 15,
+    monthlyPrice: 31.9,
+    monthlyKey: 'group_15_monthly',
+    yearlyKey: 'group_15_yearly',
+    description: 'Churrascos, viagens e festas da turma com IA e rateio.',
+  }),
+  buildGroupPackage({
+    tier: 'group_50',
+    title: 'Pacote Amigos 50 Pessoas',
+    shortTitle: 'Amigos 50',
+    maxMembers: 50,
+    monthlyPrice: 41.99,
+    monthlyKey: 'group_50_monthly',
+    yearlyKey: 'group_50_yearly',
+    description: 'Eventos grandes, formaturas, times e grandes confraternizações.',
+  }),
+];
+
 export interface BillingPlanOption {
   key: BillingPlanKey;
+  scope: 'personal' | 'group';
   title: string;
   badge?: string;
   price: number;
   periodLabel: string;
   monthlyEquivalent: number;
+  maxMembers?: number;
   description: string;
+}
+
+function groupPlanOption(pkg: GroupPackageSpec, cycle: 'monthly' | 'yearly'): BillingPlanOption {
+  if (cycle === 'yearly') {
+    return {
+      key: pkg.yearlyKey,
+      scope: 'group',
+      title: `${pkg.title} (Anual)`,
+      badge: `${GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF`,
+      price: pkg.yearlyPrice,
+      periodLabel: '/ano',
+      monthlyEquivalent: pkg.yearlyMonthlyEquiv,
+      maxMembers: pkg.maxMembers,
+      description: `${pkg.maxMembers} pessoas no grupo com 30% OFF no plano anual.`,
+    };
+  }
+  return {
+    key: pkg.monthlyKey,
+    scope: 'group',
+    title: `${pkg.title} (Mensal)`,
+    price: pkg.monthlyPrice,
+    periodLabel: '/mês',
+    monthlyEquivalent: pkg.monthlyPrice,
+    maxMembers: pkg.maxMembers,
+    description: `${pkg.maxMembers} pessoas no grupo com cobrança mensal flexível.`,
+  };
 }
 
 export const BILLING_PLANS: Record<BillingPlanKey, BillingPlanOption> = {
   pro_monthly: {
     key: 'pro_monthly',
+    scope: 'personal',
     title: 'Pro Mensal',
     price: PRO_MONTHLY_PRICE,
     periodLabel: '/mês',
@@ -30,6 +144,7 @@ export const BILLING_PLANS: Record<BillingPlanKey, BillingPlanOption> = {
   },
   pro_yearly: {
     key: 'pro_yearly',
+    scope: 'personal',
     title: 'Pro Anual',
     badge: '40% OFF',
     price: PRO_YEARLY_PRICE,
@@ -37,7 +152,73 @@ export const BILLING_PLANS: Record<BillingPlanKey, BillingPlanOption> = {
     monthlyEquivalent: PRO_YEARLY_MONTHLY_EQUIV,
     description: '12 meses completos pelo equivalente a R$ 10,74/mês.',
   },
+  group_2_monthly: groupPlanOption(GROUP_PACKAGES[0], 'monthly'),
+  group_2_yearly: groupPlanOption(GROUP_PACKAGES[0], 'yearly'),
+  group_5_monthly: groupPlanOption(GROUP_PACKAGES[1], 'monthly'),
+  group_5_yearly: groupPlanOption(GROUP_PACKAGES[1], 'yearly'),
+  group_15_monthly: groupPlanOption(GROUP_PACKAGES[2], 'monthly'),
+  group_15_yearly: groupPlanOption(GROUP_PACKAGES[2], 'yearly'),
+  group_50_monthly: groupPlanOption(GROUP_PACKAGES[3], 'monthly'),
+  group_50_yearly: groupPlanOption(GROUP_PACKAGES[3], 'yearly'),
 };
+
+export function isBillingPlanKey(value: string | null | undefined): value is BillingPlanKey {
+  return Boolean(value && Object.prototype.hasOwnProperty.call(BILLING_PLANS, value));
+}
+
+export function isGroupBillingPlan(key: BillingPlanKey): boolean {
+  return BILLING_PLANS[key]?.scope === 'group';
+}
+
+export function getGroupPlanTierLabel(tier: GroupPlanTier | undefined): string {
+  switch (tier) {
+    case 'group_2':
+      return 'Pacote 2 Pessoas';
+    case 'group_5':
+      return 'Pacote 5 Pessoas';
+    case 'group_15':
+      return 'Pacote Amigos 15';
+    case 'group_50':
+      return 'Pacote Amigos 50';
+    default:
+      return 'Grupo Grátis (até 2p)';
+  }
+}
+
+export function getGroupTierDefaultMaxMembers(tier: GroupPlanTier | undefined): number {
+  const pkg = GROUP_PACKAGES.find((p) => p.tier === tier);
+  return pkg ? pkg.maxMembers : FREE_GROUP_MAX_MEMBERS;
+}
+
+export function isGroupPlanActive(
+  group: FamilyGroup | null | undefined,
+  mode: 'supabase' | 'demo' = 'supabase',
+  nowIso: string = new Date().toISOString()
+): boolean {
+  if (mode === 'demo') return true;
+  if (!group) return false;
+  if (!group.plan_tier || group.plan_tier === 'free') return false;
+  if (group.plan_status === 'past_due' || group.plan_status === 'pending') return false;
+  if (group.plan_expires_at && group.plan_expires_at <= nowIso) return false;
+  return true;
+}
+
+export function getEffectiveGroupMaxMembers(
+  group: FamilyGroup | null | undefined,
+  mode: 'supabase' | 'demo' = 'supabase',
+  nowIso: string = new Date().toISOString()
+): number {
+  if (!group) return FREE_GROUP_MAX_MEMBERS;
+  if (mode === 'demo' && group.max_members) {
+    return Math.max(group.max_members, FREE_GROUP_MAX_MEMBERS);
+  }
+  const activeStatus = group.plan_status !== 'past_due' && group.plan_status !== 'pending';
+  const unexpired = !group.plan_expires_at || group.plan_expires_at > nowIso;
+  if (activeStatus && unexpired) {
+    return Math.max(group.max_members ?? FREE_GROUP_MAX_MEMBERS, FREE_GROUP_MAX_MEMBERS);
+  }
+  return FREE_GROUP_MAX_MEMBERS;
+}
 
 export function isProPlanActive(
   profile: Profile | null | undefined,
@@ -54,6 +235,17 @@ export function isProPlanActive(
     return false;
   }
   return true;
+}
+
+export function hasProAccessInWorkspace(
+  profile: Profile | null | undefined,
+  activeSharedGroup: FamilyGroup | null | undefined,
+  mode: 'supabase' | 'demo' = 'supabase',
+  nowIso: string = new Date().toISOString()
+): boolean {
+  if (isProPlanActive(profile, mode, nowIso)) return true;
+  if (activeSharedGroup && isGroupPlanActive(activeSharedGroup, mode, nowIso)) return true;
+  return false;
 }
 
 export function cleanDigits(raw: string): string {

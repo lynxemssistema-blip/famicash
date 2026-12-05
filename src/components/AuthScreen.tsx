@@ -26,6 +26,8 @@ import {
 import { useApp } from '../context/AppContext';
 import { formatCurrency } from '../lib/format';
 import {
+  GROUP_ANNUAL_DISCOUNT_PERCENT,
+  GROUP_PACKAGES,
   PRO_ANNUAL_DISCOUNT_PERCENT,
   PRO_MONTHLY_PRICE,
   PRO_YEARLY_MONTHLY_EQUIV,
@@ -204,6 +206,7 @@ export function AuthScreen() {
   } = useApp();
 
   const [tab, setTab] = useState<AuthTab>('login');
+  const [groupPlanCycle, setGroupPlanCycle] = useState<'yearly' | 'monthly'>('yearly');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -858,6 +861,102 @@ export function AuthScreen() {
             >
               Assinar Anual com {PRO_ANNUAL_DISCOUNT_PERCENT}% OFF
             </button>
+          </div>
+        </div>
+
+        {/* Group Packages Showcase */}
+        <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold uppercase">
+                <Users className="w-3.5 h-3.5" />
+                <span>Pacotes de Grupo • {GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF no Anual</span>
+              </span>
+              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                Assinatura para Grupos (Família, Festas, Churrascos e Eventos)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Todos os pacotes liberam as <strong>mesmas funcionalidades Pro completas</strong>{' '}
+                (Notinha IA, Extratos e Relatórios PDF/Excel) para o grupo inteiro.
+              </p>
+            </div>
+
+            <div className="inline-flex bg-slate-100 p-1 rounded-2xl text-xs font-bold self-start shrink-0">
+              <button
+                type="button"
+                onClick={() => setGroupPlanCycle('monthly')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  groupPlanCycle === 'monthly'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                Mensal
+              </button>
+              <button
+                type="button"
+                onClick={() => setGroupPlanCycle('yearly')}
+                className={`px-3 py-1.5 rounded-xl transition-all ${
+                  groupPlanCycle === 'yearly'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-700 hover:text-emerald-800'
+                }`}
+              >
+                Anual ({GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF)
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {GROUP_PACKAGES.map((pkg) => {
+              const planKey = groupPlanCycle === 'yearly' ? pkg.yearlyKey : pkg.monthlyKey;
+              return (
+                <div
+                  key={pkg.tier}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between space-y-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 text-[10px] font-bold">
+                        Até {pkg.maxMembers} pessoas
+                      </span>
+                      {groupPlanCycle === 'yearly' && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                          {GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="text-sm font-extrabold text-slate-900">{pkg.title}</h4>
+                    <div>
+                      <p className="text-2xl font-extrabold text-emerald-700 tabular-nums">
+                        {formatCurrency(
+                          groupPlanCycle === 'yearly' ? pkg.yearlyPrice : pkg.monthlyPrice
+                        )}
+                        <span className="text-xs font-semibold text-slate-500">
+                          {groupPlanCycle === 'yearly' ? ' /ano' : ' /mês'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        {groupPlanCycle === 'yearly'
+                          ? `${formatCurrency(pkg.yearlyMonthlyEquiv)}/mês • economize ${formatCurrency(
+                              pkg.yearlySavings
+                            )}`
+                          : `Ou ${formatCurrency(pkg.yearlyPrice)}/ano (${GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF)`}
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">{pkg.description}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => selectPlanAndJump(planKey)}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors"
+                  >
+                    Assinar {pkg.shortTitle}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>

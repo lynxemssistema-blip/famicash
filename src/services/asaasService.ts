@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { BillingPlanKey, PlanStatus, PlanTier } from '../types/database';
+import type { BillingPlanKey, GroupPlanTier, PlanStatus, PlanTier } from '../types/database';
 
 export interface AsaasPixQrCode {
   encodedImage: string;
@@ -11,6 +11,7 @@ export interface AsaasCheckoutResult {
   subscriptionId: string;
   paymentId: string;
   plan: BillingPlanKey;
+  groupId?: string | null;
   value: number;
   billingType: 'PIX' | 'CREDIT_CARD';
   invoiceUrl: string;
@@ -18,11 +19,20 @@ export interface AsaasCheckoutResult {
 }
 
 export interface AsaasSubscriptionStatusResult {
-  profile: {
+  profile?: {
     plan_tier?: PlanTier;
     plan_status?: PlanStatus;
     plan_expires_at?: string | null;
     asaas_customer_id?: string | null;
+    asaas_subscription_id?: string | null;
+  };
+  group?: {
+    id: string;
+    name: string;
+    plan_tier?: GroupPlanTier;
+    plan_status?: PlanStatus;
+    plan_expires_at?: string | null;
+    max_members?: number;
     asaas_subscription_id?: string | null;
   };
   latestPaymentStatus: string | null;
@@ -90,16 +100,30 @@ export async function createAsaasSubscription(params: {
   billingType: 'PIX' | 'CREDIT_CARD';
   cpfCnpj: string;
   phone?: string;
+  groupId?: string | null;
 }): Promise<AsaasCheckoutResult> {
-  return callAsaasEndpoint('/api/asaas-checkout.php', params);
+  return callAsaasEndpoint('/api/asaas-checkout.php', {
+    ...params,
+    groupId: params.groupId ?? undefined,
+  });
 }
 
-export async function checkAsaasSubscriptionStatus(): Promise<AsaasSubscriptionStatusResult> {
-  return callAsaasEndpoint('/api/asaas-subscription.php', { action: 'status' });
+export async function checkAsaasSubscriptionStatus(
+  groupId?: string | null
+): Promise<AsaasSubscriptionStatusResult> {
+  return callAsaasEndpoint('/api/asaas-subscription.php', {
+    action: 'status',
+    groupId: groupId ?? undefined,
+  });
 }
 
-export async function cancelAsaasSubscription(): Promise<{ plan_status: string }> {
-  return callAsaasEndpoint('/api/asaas-subscription.php', { action: 'cancel' });
+export async function cancelAsaasSubscription(
+  groupId?: string | null
+): Promise<{ plan_status: string; groupId?: string }> {
+  return callAsaasEndpoint('/api/asaas-subscription.php', {
+    action: 'cancel',
+    groupId: groupId ?? undefined,
+  });
 }
 
 export async function syncAsaasReceivedPayments(params: {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BILLING_PLANS,
   formatCpfCnpj,
+  getEffectiveGroupMaxMembers,
+  GROUP_ANNUAL_DISCOUNT_PERCENT,
+  GROUP_PACKAGES,
+  hasProAccessInWorkspace,
+  isGroupPlanActive,
   isProPlanActive,
   isValidCnpj,
   isValidCpf,
@@ -12,7 +18,7 @@ import {
   PRO_YEARLY_PRICE,
   PRO_YEARLY_SAVINGS,
 } from '../lib/plans';
-import type { Profile } from '../types/database';
+import type { FamilyGroup, Profile } from '../types/database';
 
 const BASE_PROFILE: Profile = {
   id: 'u1',
@@ -110,5 +116,79 @@ describe('plans and Asaas billing helpers', () => {
     expect(isValidCpfCnpj('11.222.333/0001-81')).toBe(true);
     expect(formatCpfCnpj('52998224725')).toBe('529.982.247-25');
     expect(formatCpfCnpj('11222333000181')).toBe('11.222.333/0001-81');
+  });
+
+  it('computes all 4 group packages monthly and 30% OFF yearly prices accurately', () => {
+    expect(GROUP_ANNUAL_DISCOUNT_PERCENT).toBe(30);
+    expect(GROUP_PACKAGES).toHaveLength(4);
+
+    const [p2, p5, p15, p50] = GROUP_PACKAGES;
+    expect(p2.maxMembers).toBe(2);
+    expect(p2.monthlyPrice).toBe(19.9);
+    expect(p2.yearlyPrice).toBe(167.16);
+    expect(p2.yearlyMonthlyEquiv).toBe(13.93);
+
+    expect(p5.maxMembers).toBe(5);
+    expect(p5.monthlyPrice).toBe(25.9);
+    expect(p5.yearlyPrice).toBe(217.56);
+    expect(p5.yearlyMonthlyEquiv).toBe(18.13);
+
+    expect(p15.maxMembers).toBe(15);
+    expect(p15.monthlyPrice).toBe(31.9);
+    expect(p15.yearlyPrice).toBe(267.96);
+    expect(p15.yearlyMonthlyEquiv).toBe(22.33);
+
+    expect(p50.maxMembers).toBe(50);
+    expect(p50.monthlyPrice).toBe(41.99);
+    expect(p50.yearlyPrice).toBe(352.72);
+    expect(p50.yearlyMonthlyEquiv).toBe(29.39);
+
+    expect(BILLING_PLANS.group_50_yearly.price).toBe(352.72);
+    expect(BILLING_PLANS.group_2_monthly.price).toBe(19.9);
+  });
+
+  it('unlocks Pro features in workspace when active group has a paid package and respects expiry', () => {
+    const baseGroup: FamilyGroup = {
+      id: 'g1',
+      name: 'Churrasco da Turma',
+      invite_code: 'FAM-1234',
+      owner_id: 'u1',
+      monthly_budget_limit: 500,
+      space_kind: 'group',
+      plan_tier: 'free',
+      plan_status: 'active',
+      max_members: 2,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+
+    expect(isGroupPlanActive(baseGroup, 'supabase', '2026-12-05T00:00:00Z')).toBe(false);
+    expect(hasProAccessInWorkspace(BASE_PROFILE, baseGroup, 'supabase', '2026-12-05T00:00:00Z')).toBe(
+      false
+    );
+    expect(getEffectiveGroupMaxMembers(baseGroup, 'supabase', '2026-12-05T00:00:00Z')).toBe(2);
+
+    const active15Group: FamilyGroup = {
+      ...baseGroup,
+      plan_tier: 'group_15',
+      plan_status: 'active',
+      max_members: 15,
+      plan_expires_at: '2027-06-01T00:00:00Z',
+    };
+    expect(isGroupPlanActive(active15Group, 'supabase', '2026-12-05T00:00:00Z')).toBe(true);
+    expect(
+      hasProAccessInWorkspace(BASE_PROFILE, active15Group, 'supabase', '2026-12-05T00:00:00Z')
+    ).toBe(true);
+    expect(getEffectiveGroupMaxMembers(active15Group, 'supabase', '2026-12-05T00:00:00Z')).toBe(
+      15
+    );
+
+    const expired15Group: FamilyGroup = {
+      ...active15Group,
+      plan_expires_at: '2026-11-01T00:00:00Z',
+    };
+    expect(isGroupPlanActive(expired15Group, 'supabase', '2026-12-05T00:00:00Z')).toBe(false);
+    expect(getEffectiveGroupMaxMembers(expired15Group, 'supabase', '2026-12-05T00:00:00Z')).toBe(
+      2
+    );
   });
 });

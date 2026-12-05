@@ -6,8 +6,19 @@ export type StatementFileFormat = 'ofx' | 'csv' | 'pdf';
 export type ScheduledItemKind = 'financing' | 'debt_installment' | 'recurring' | 'scheduled';
 export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
 export type PlanTier = 'free' | 'pro';
+export type GroupPlanTier = 'free' | 'group_2' | 'group_5' | 'group_15' | 'group_50';
 export type PlanStatus = 'active' | 'pending' | 'past_due' | 'canceled';
-export type BillingPlanKey = 'pro_monthly' | 'pro_yearly';
+export type BillingPlanKey =
+  | 'pro_monthly'
+  | 'pro_yearly'
+  | 'group_2_monthly'
+  | 'group_2_yearly'
+  | 'group_5_monthly'
+  | 'group_5_yearly'
+  | 'group_15_monthly'
+  | 'group_15_yearly'
+  | 'group_50_monthly'
+  | 'group_50_yearly';
 export type SpaceKind = 'group' | 'personal';
 
 export interface Profile {
@@ -49,6 +60,11 @@ export interface FamilyGroup {
   monthly_budget_limit: number;
   space_kind?: SpaceKind;
   hidden_category_ids?: string[];
+  plan_tier?: GroupPlanTier;
+  plan_status?: PlanStatus;
+  plan_expires_at?: string | null;
+  max_members?: number;
+  asaas_subscription_id?: string | null;
   created_at: string;
 }
 

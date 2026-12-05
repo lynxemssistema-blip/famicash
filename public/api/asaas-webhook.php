@@ -76,12 +76,22 @@ try {
         $sub = $payload['subscription'];
         $subId = trim((string) ($sub['id'] ?? ''));
         $extRef = trim((string) ($sub['externalReference'] ?? ''));
+        $subGroupId = null;
         $subUserId = null;
-        if (preg_match('/^famicash_sub:([0-9a-f\-]{36}):/i', $extRef, $m)) {
+        if (preg_match('/^famicash_grp:([0-9a-f\-]{36}):/i', $extRef, $m)) {
+            $subGroupId = $m[1];
+        } elseif (preg_match('/^famicash_sub:([0-9a-f\-]{36}):/i', $extRef, $m)) {
             $subUserId = $m[1];
         }
         if ($eventType === 'SUBSCRIPTION_DELETED' || $eventType === 'SUBSCRIPTION_INACTIVATED') {
-            if ($subUserId !== null) {
+            if ($subGroupId !== null) {
+                supabaseAdminRequest(
+                    $config,
+                    'PATCH',
+                    '/rest/v1/family_groups?id=eq.' . rawurlencode($subGroupId),
+                    ['plan_status' => 'canceled']
+                );
+            } elseif ($subUserId !== null) {
                 supabaseAdminRequest(
                     $config,
                     'PATCH',
@@ -89,6 +99,12 @@ try {
                     ['plan_status' => 'canceled']
                 );
             } elseif ($subId !== '') {
+                supabaseAdminRequest(
+                    $config,
+                    'PATCH',
+                    '/rest/v1/family_groups?asaas_subscription_id=eq.' . rawurlencode($subId),
+                    ['plan_status' => 'canceled']
+                );
                 supabaseAdminRequest(
                     $config,
                     'PATCH',

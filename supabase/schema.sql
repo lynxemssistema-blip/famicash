@@ -89,6 +89,11 @@ create table if not exists public.family_groups (
   monthly_budget_limit numeric(10,2) not null default 0 check (monthly_budget_limit >= 0),
   space_kind text not null default 'group' check (space_kind in ('group', 'personal')),
   hidden_category_ids text[] not null default '{}',
+  plan_tier text not null default 'free' check (plan_tier in ('free', 'group_2', 'group_5', 'group_15', 'group_50')),
+  plan_status text not null default 'active' check (plan_status in ('active', 'pending', 'past_due', 'canceled')),
+  plan_expires_at timestamptz,
+  max_members integer not null default 2 check (max_members >= 1 and max_members <= 500),
+  asaas_subscription_id text,
   created_at timestamptz not null default now()
 );
 
@@ -97,6 +102,21 @@ alter table public.family_groups
 
 alter table public.family_groups
   add column if not exists hidden_category_ids text[] not null default '{}';
+
+alter table public.family_groups
+  add column if not exists plan_tier text not null default 'free';
+
+alter table public.family_groups
+  add column if not exists plan_status text not null default 'active';
+
+alter table public.family_groups
+  add column if not exists plan_expires_at timestamptz;
+
+alter table public.family_groups
+  add column if not exists max_members integer not null default 2;
+
+alter table public.family_groups
+  add column if not exists asaas_subscription_id text;
 
 -- 1.4. Membros da Família (Pivô N:N)
 create table if not exists public.family_members (
@@ -266,6 +286,7 @@ create index if not exists idx_family_members_user_id on public.family_members(u
 create index if not exists idx_family_members_group_id on public.family_members(group_id);
 create index if not exists idx_family_groups_owner_id on public.family_groups(owner_id);
 create index if not exists idx_family_groups_owner_kind on public.family_groups(owner_id, space_kind);
+create index if not exists idx_family_groups_asaas_sub on public.family_groups(asaas_subscription_id) where asaas_subscription_id is not null;
 create index if not exists idx_categories_group_id on public.categories(group_id);
 create index if not exists idx_categories_user_id on public.categories(user_id);
 create index if not exists idx_transactions_user_group_date on public.transactions(user_id, group_id, transaction_date desc);
@@ -299,6 +320,7 @@ create table if not exists public.asaas_payments (
   asaas_subscription_id text,
   asaas_customer_id text,
   user_id uuid references public.profiles(id) on delete set null,
+  group_id uuid references public.family_groups(id) on delete set null,
   event_type text not null,
   billing_type text not null default 'PIX',
   status text not null,
@@ -315,6 +337,7 @@ create table if not exists public.asaas_payments (
 );
 
 create index if not exists idx_asaas_payments_user on public.asaas_payments(user_id, created_at desc);
+create index if not exists idx_asaas_payments_group on public.asaas_payments(group_id, created_at desc) where group_id is not null;
 create unique index if not exists idx_transactions_unique_personal_ext on public.transactions(user_id, external_id) where external_id is not null and group_id is null;
 create unique index if not exists idx_transactions_unique_group_ext on public.transactions(group_id, external_id) where external_id is not null and group_id is not null;
 
@@ -640,6 +663,31 @@ drop trigger if exists protect_family_groups_owner on public.family_groups;
 create trigger protect_family_groups_owner
   before update on public.family_groups
   for each row execute function public.protect_immutable_group_owner();
+
+create or replace function public.prevent_group_plan_escalation()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if current_user not in ('postgres', 'supabase_admin', 'service_role')
+     and not public.is_super_admin() then
+    if new.plan_tier is distinct from old.plan_tier
+       or new.plan_status is distinct from old.plan_status
+       or new.plan_expires_at is distinct from old.plan_expires_at
+       or new.max_members is distinct from old.max_members
+       or new.asaas_subscription_id is distinct from old.asaas_subscription_id then
+      raise exception 'O pacote do grupo é gerenciado apenas pelo gateway de pagamentos ou pelo Super Admin.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_family_group_plan on public.family_groups;
+create trigger protect_family_group_plan
+  before update on public.family_groups
+  for each row execute function public.prevent_group_plan_escalation();
 
 create or replace function public.enforce_transaction_scope_integrity()
 returns trigger
@@ -1114,8 +1162,10 @@ set search_path = public
 as $$
 declare
   v_user_id uuid;
-  v_group_id uuid;
+  v_group record;
   v_clean_code text;
+  v_member_count integer;
+  v_limit integer;
 begin
   v_user_id := auth.uid();
   if v_user_id is null then
@@ -1127,21 +1177,48 @@ begin
     raise exception 'Informe um código de convite válido.';
   end if;
 
-  select id into v_group_id
+  select id, plan_tier, plan_status, plan_expires_at, max_members
+  into v_group
   from public.family_groups
   where upper(invite_code) = v_clean_code
     and space_kind = 'group'
-  limit 1;
+  limit 1
+  for update;
 
-  if v_group_id is null then
+  if v_group.id is null then
     raise exception 'Código de convite inválido ou grupo não encontrado.';
   end if;
 
+  if exists (
+    select 1
+    from public.family_members fm
+    where fm.group_id = v_group.id
+      and fm.user_id = v_user_id
+  ) then
+    return v_group.id;
+  end if;
+
+  if v_group.plan_status in ('active', 'canceled')
+     and (v_group.plan_expires_at is null or v_group.plan_expires_at > now()) then
+    v_limit := greatest(coalesce(v_group.max_members, 2), 2);
+  else
+    v_limit := 2;
+  end if;
+
+  select count(*)
+  into v_member_count
+  from public.family_members fm
+  where fm.group_id = v_group.id;
+
+  if v_member_count >= v_limit and not public.is_super_admin() then
+    raise exception 'Este grupo atingiu o limite de % pessoas do pacote atual. O administrador pode assinar um pacote maior (2, 5, 15 ou 50 pessoas).', v_limit;
+  end if;
+
   insert into public.family_members (group_id, user_id, role, can_view_group_balance)
-  values (v_group_id, v_user_id, 'member', true)
+  values (v_group.id, v_user_id, 'member', true)
   on conflict (group_id, user_id) do nothing;
 
-  return v_group_id;
+  return v_group.id;
 end;
 $$;
 
