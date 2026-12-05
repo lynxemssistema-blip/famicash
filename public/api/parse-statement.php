@@ -1,25 +1,8 @@
 <?php
 declare(strict_types=1);
 
-header('Content-Type: application/json; charset=utf-8');
-
-$configPath = __DIR__ . '/config.php';
-/** @var array<string, mixed> $config */
-$config = file_exists($configPath) ? (require $configPath) : [];
-$appUrl = rtrim((string) ($config['APP_URL'] ?? 'https://famicash.lynxems.com.br'), '/');
-
-$allowedOrigins = array_values(array_filter([
-    $appUrl,
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-]));
-$origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
-    header('Access-Control-Allow-Origin: ' . $origin);
-    header('Vary: Origin');
-}
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
-header('Access-Control-Allow-Methods: POST, OPTIONS');
+require_once __DIR__ . '/asaas-common.php';
+sendCorsHeaders('POST, OPTIONS', true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -33,91 +16,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
+$configPath = __DIR__ . '/config.php';
 if (!file_exists($configPath)) {
     http_response_code(500);
     echo json_encode(['error' => 'Arquivo api/config.php não configurado no servidor.']);
     exit;
 }
 
-function checkStatementRateLimit(string $userId, int $maxHits = 20, int $windowSeconds = 900): bool
-{
-    $dir = rtrim(sys_get_temp_dir(), '/\\');
-    $path = $dir . DIRECTORY_SEPARATOR . 'famicash_stmt_' . sha1($userId) . '.json';
-    $now = time();
-    $fp = @fopen($path, 'c+');
-    if (!$fp) {
-        return true;
-    }
-    $allowed = true;
-    if (flock($fp, LOCK_EX)) {
-        rewind($fp);
-        $raw = stream_get_contents($fp);
-        $hits = json_decode($raw ?: '[]', true);
-        if (!is_array($hits)) {
-            $hits = [];
-        }
-        $cutoff = $now - $windowSeconds;
-        $hits = array_values(array_filter($hits, static fn($t) => is_int($t) && $t > $cutoff));
-        if (count($hits) >= $maxHits) {
-            $allowed = false;
-        } else {
-            $hits[] = $now;
-            ftruncate($fp, 0);
-            rewind($fp);
-            fwrite($fp, json_encode($hits));
-        }
-        flock($fp, LOCK_UN);
-    }
-    fclose($fp);
-    return $allowed;
-}
-
-function readBearerToken(): string
-{
-    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if ($auth === '' && function_exists('apache_request_headers')) {
-        $headers = apache_request_headers();
-        foreach ($headers as $k => $v) {
-            if (strtolower((string) $k) === 'authorization') {
-                $auth = (string) $v;
-                break;
-            }
-        }
-    }
-    if (preg_match('/Bearer\s+(.+)/i', $auth, $m)) {
-        return trim($m[1]);
-    }
-    return '';
-}
-
-function httpJsonRequest(
-    string $method,
-    string $url,
-    array $headers,
-    ?array $payload = null,
-    int $timeout = 60
-): array {
-    $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
-    if ($payload !== null) {
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload, JSON_UNESCAPED_UNICODE));
-    }
-    $raw = curl_exec($ch);
-    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $err = curl_error($ch);
-    curl_close($ch);
-
-    if ($raw === false) {
-        throw new RuntimeException('Falha na comunicação externa: ' . $err);
-    }
-
-    return ['status' => $status, 'body' => json_decode($raw, true), 'raw' => $raw];
-}
-
 try {
+    $config = loadAppConfig();
     $supabaseUrl = rtrim((string) ($config['SUPABASE_URL'] ?? ''), '/');
     $secretKey = (string) ($config['SUPABASE_SECRET_KEY'] ?? '');
     $geminiKey = trim((string) ($config['GEMINI_API_KEY'] ?? ''));
@@ -127,29 +34,20 @@ try {
         throw new RuntimeException('Credenciais do Supabase ausentes em config.php.');
     }
 
-    // 1. Validar sessão JWT do usuário
-    $token = readBearerToken();
-    if ($token === '') {
-        http_response_code(401);
-        echo json_encode(['error' => 'Sessão expirada. Faça login novamente para importar extratos PDF.']);
+    // 1. Validar sessão JWT + acesso Pro (individual, Super Admin ou grupo pago)
+    $auth = authenticateJwtUser($config);
+    $userId = $auth['userId'];
+    $userEmail = $auth['email'];
+
+    if (!userHasActiveProAccess($config, $userId, $auth['profile'])) {
+        http_response_code(403);
+        echo json_encode([
+            'error' => 'A leitura de extratos PDF com IA faz parte do FamiCash Pro ou de grupos com Pacote Ativo.',
+        ]);
         exit;
     }
 
-    $userCheck = httpJsonRequest('GET', $supabaseUrl . '/auth/v1/user', [
-        'apikey: ' . $secretKey,
-        'Authorization: Bearer ' . $token,
-    ], null, 15);
-
-    if ($userCheck['status'] !== 200 || !is_array($userCheck['body']) || empty($userCheck['body']['id'])) {
-        http_response_code(401);
-        echo json_encode(['error' => 'Sessão inválida ou expirada. Faça login novamente.']);
-        exit;
-    }
-
-    $userId = (string) $userCheck['body']['id'];
-    $userEmail = (string) ($userCheck['body']['email'] ?? '');
-
-    if (!checkStatementRateLimit($userId, 20, 900)) {
+    if (!checkFileRateLimit('stmt_' . $userId, 20, 900)) {
         http_response_code(429);
         echo json_encode(['error' => 'Limite temporário de leitura de extratos atingido. Aguarde alguns minutos.']);
         exit;
@@ -238,9 +136,8 @@ Analise TODAS as páginas deste PDF e retorne JSON estrito seguindo o schema:
 PROMPT;
 
     $geminiUrl = sprintf(
-        'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s',
-        rawurlencode($geminiModel),
-        rawurlencode($geminiKey)
+        'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent',
+        rawurlencode($geminiModel)
     );
 
     $geminiPayload = [
@@ -313,7 +210,13 @@ PROMPT;
         ],
     ];
 
-    $geminiRes = httpJsonRequest('POST', $geminiUrl, ['Content-Type: application/json'], $geminiPayload, 60);
+    $geminiRes = httpJsonRequest(
+        'POST',
+        $geminiUrl,
+        ['Content-Type: application/json', 'x-goog-api-key: ' . $geminiKey],
+        $geminiPayload,
+        60
+    );
 
     if ($geminiRes['status'] >= 400 || !is_array($geminiRes['body'])) {
         $apiErr = is_array($geminiRes['body']) && isset($geminiRes['body']['error']['message'])

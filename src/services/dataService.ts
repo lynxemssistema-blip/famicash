@@ -1,3 +1,4 @@
+import type { LgpdDataExportPayload } from '../lib/lgpd';
 import type {
   AuditLog,
   BankAccount,
@@ -58,12 +59,13 @@ export interface DataService {
   signOut(): Promise<void>;
   onAuthStateChange(callback: (user: AuthUser | null) => void): () => void;
 
-  // Profile & Super Admin Access Control
+  // Profile, Super Admin & LGPD Access Control
   getProfile(userId: string): Promise<Profile>;
   updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
   setUserPlanTier?(targetUserId: string, planTier: PlanTier): Promise<Profile>;
   updateUserAccessBySuperAdmin(targetUserId: string, access: UserAccessUpdate): Promise<Profile>;
   updateGroupAccessBySuperAdmin(groupId: string, access: GroupAccessUpdate): Promise<FamilyGroup>;
+  exportUserPersonalData(userId: string): Promise<LgpdDataExportPayload>;
 
   // Super Admin
   getAllGroupsForSuperAdmin(userId: string): Promise<UserGroupMembership[]>;

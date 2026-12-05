@@ -1,6 +1,7 @@
 import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
+import { buildLgpdExportPayload, LEGAL_TERMS_VERSION } from '../lib/lgpd';
 import { FREE_GROUP_MAX_MEMBERS, getEffectiveGroupMaxMembers } from '../lib/plans';
 import type {
   AuditLog,
@@ -664,13 +665,16 @@ export const demoService: DataService = {
     if (existing) {
       return { user: null, needsEmailConfirmation: false, alreadyRegistered: true };
     }
+    const now = new Date().toISOString();
     const newProfile: Profile = {
       id: uuid(),
       full_name: fullName.trim() || cleanEmail.split('@')[0],
       email: cleanEmail,
       avatar_url: null,
       monthly_budget_limit: 0,
-      created_at: new Date().toISOString(),
+      privacy_accepted_at: now,
+      terms_version: LEGAL_TERMS_VERSION,
+      created_at: now,
     };
     store.profiles.push(newProfile);
     store.currentUserId = newProfile.id;
@@ -1515,5 +1519,22 @@ export const demoService: DataService = {
     });
     saveStore(store);
     return { ...contrib };
+  },
+
+  async exportUserPersonalData(userId: string) {
+    const store = loadStore();
+    const profile = store.profiles.find((p) => p.id === userId);
+    if (!profile) throw new Error('Perfil não encontrado.');
+    const memberships = await this.getUserGroups(userId);
+    return buildLgpdExportPayload({
+      profile: { ...profile },
+      memberships,
+      transactions: store.transactions.filter((t) => t.user_id === userId).map((t) => ({ ...t })),
+      bankAccounts: store.bankAccounts.filter((a) => a.user_id === userId).map((a) => ({ ...a })),
+      bankStatements: store.bankStatements.filter((s) => s.user_id === userId).map((s) => ({ ...s })),
+      scheduledItems: store.scheduledItems.filter((s) => s.user_id === userId).map((s) => ({ ...s })),
+      goals: store.goals.filter((g) => g.user_id === userId).map((g) => ({ ...g })),
+      auditLogs: (store.auditLogs ?? []).filter((l) => l.user_id === userId).map((l) => ({ ...l })),
+    });
   },
 };

@@ -35,7 +35,9 @@ import {
   PRO_YEARLY_SAVINGS,
 } from '../lib/plans';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { DPO_CONTACT_EMAIL } from '../lib/lgpd';
 import type { BillingPlanKey } from '../types/database';
+import { PrivacyTermsModal, type LegalModalTab } from './PrivacyTermsModal';
 
 type AuthTab = 'login' | 'signup' | 'recover';
 
@@ -209,6 +211,8 @@ export function AuthScreen() {
   const [groupPlanCycle, setGroupPlanCycle] = useState<'yearly' | 'monthly'>('yearly');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalModalTab | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -256,6 +260,10 @@ export function AuthScreen() {
         }
         await signInWithPassword(email.trim(), password);
       } else if (tab === 'signup') {
+        if (!acceptedTerms) {
+          setErrorMsg('Para criar sua conta, leia e aceite a Política de Privacidade (LGPD) e os Termos de Uso.');
+          return;
+        }
         if (password.length < 6) {
           setErrorMsg('A senha deve ter no mínimo 6 caracteres.');
           return;
@@ -562,6 +570,36 @@ export function AuthScreen() {
                       />
                     </div>
                   </div>
+                )}
+
+                {tab === 'signup' && (
+                  <label className="flex items-start gap-2 text-[11px] text-slate-600 leading-relaxed cursor-pointer select-none pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => setAcceptedTerms(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                    />
+                    <span>
+                      Li e aceito a{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('privacy')}
+                        className="font-bold text-emerald-700 hover:underline"
+                      >
+                        Política de Privacidade (LGPD)
+                      </button>{' '}
+                      e os{' '}
+                      <button
+                        type="button"
+                        onClick={() => setLegalModalTab('terms')}
+                        className="font-bold text-emerald-700 hover:underline"
+                      >
+                        Termos de Uso
+                      </button>
+                      .
+                    </span>
+                  </label>
                 )}
 
                 <button
@@ -1012,6 +1050,39 @@ export function AuthScreen() {
           </div>
         </div>
       </section>
+
+      {/* LGPD Footer */}
+      <footer className="border-t border-slate-200 bg-white px-4 py-6 text-center space-y-2">
+        <div className="flex flex-wrap items-center justify-center gap-4 text-xs font-semibold text-slate-600">
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('privacy')}
+            className="hover:text-emerald-700 underline"
+          >
+            Política de Privacidade (LGPD)
+          </button>
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('terms')}
+            className="hover:text-emerald-700 underline"
+          >
+            Termos de Uso
+          </button>
+          <a href={`mailto:${DPO_CONTACT_EMAIL}`} className="hover:text-emerald-700 underline">
+            Encarregado (DPO): {DPO_CONTACT_EMAIL}
+          </a>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          FamiCash • Controle financeiro com isolamento multi-espaço e criptografia em trânsito.
+        </p>
+      </footer>
+
+      <PrivacyTermsModal
+        open={legalModalTab !== null}
+        tab={legalModalTab ?? 'privacy'}
+        onChangeTab={(next) => setLegalModalTab(next)}
+        onClose={() => setLegalModalTab(null)}
+      />
     </div>
   );
 }

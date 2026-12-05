@@ -1,6 +1,23 @@
 import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { dataUrlToBlob } from '../lib/imageCompress';
+import { buildLgpdExportPayload, LEGAL_TERMS_VERSION } from '../lib/lgpd';
 import { supabase } from '../lib/supabase';
+
+const MINIMAL_PROFILE_COLUMNS = 'id, full_name, avatar_url, created_at';
+
+function mapMinimalProfile(raw: unknown): Profile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (!r.id) return null;
+  return {
+    id: String(r.id),
+    full_name: String(r.full_name ?? ''),
+    email: '',
+    avatar_url: r.avatar_url ? String(r.avatar_url) : null,
+    monthly_budget_limit: 0,
+    created_at: String(r.created_at ?? ''),
+  };
+}
 
 const receiptUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const RECEIPT_CACHE_TTL_MS = 50 * 60 * 1000;
@@ -49,6 +66,8 @@ function mapProfileRecord(raw: Record<string, unknown>, fallbackUserId: string):
     plan_expires_at: raw.plan_expires_at ? String(raw.plan_expires_at) : null,
     asaas_customer_id: raw.asaas_customer_id ? String(raw.asaas_customer_id) : null,
     asaas_subscription_id: raw.asaas_subscription_id ? String(raw.asaas_subscription_id) : null,
+    privacy_accepted_at: raw.privacy_accepted_at ? String(raw.privacy_accepted_at) : null,
+    terms_version: raw.terms_version ? String(raw.terms_version) : null,
   };
 }
 import type {
@@ -180,7 +199,7 @@ function mapTransactionRecord(row: Record<string, unknown>): Transaction {
 function mapTransactionWithRelations(row: Record<string, unknown>): TransactionWithRelations {
   return {
     ...mapTransactionRecord(row),
-    author: (row.author as Profile | null) ?? null,
+    author: mapMinimalProfile(row.author),
     category: (row.category as Category | null) ?? null,
   };
 }
@@ -275,7 +294,11 @@ export const supabaseService: DataService = {
       email,
       password,
       options: {
-        data: { full_name: fullName.trim() },
+        data: {
+          full_name: fullName.trim(),
+          terms_version: LEGAL_TERMS_VERSION,
+          privacy_accepted_at: new Date().toISOString(),
+        },
       },
     });
     if (error) {
@@ -636,14 +659,14 @@ export const supabaseService: DataService = {
     const client = requireClient();
     const { data, error } = await client
       .from('family_members')
-      .select('*, profiles(*)')
+      .select(`*, profiles(${MINIMAL_PROFILE_COLUMNS})`)
       .eq('group_id', groupId)
       .order('joined_at', { ascending: true });
 
     if (error) throw translateError(error, 'Erro ao carregar membros do grupo.');
 
     return (data ?? []).map((row: Record<string, unknown>) => {
-      const profile = row.profiles as Profile;
+      const minimal = mapMinimalProfile(row.profiles);
       return {
         id: String(row.id),
         group_id: String(row.group_id),
@@ -651,9 +674,13 @@ export const supabaseService: DataService = {
         role: row.role as FamilyMember['role'],
         can_view_group_balance: Boolean(row.can_view_group_balance),
         joined_at: String(row.joined_at),
-        profile: {
-          ...profile,
-          monthly_budget_limit: Number(profile?.monthly_budget_limit ?? 0),
+        profile: minimal ?? {
+          id: String(row.user_id),
+          full_name: 'Integrante',
+          email: '',
+          avatar_url: null,
+          monthly_budget_limit: 0,
+          created_at: String(row.joined_at ?? ''),
         },
       };
     });
@@ -757,7 +784,7 @@ export const supabaseService: DataService = {
 
     let query = client
       .from('transactions')
-      .select('*, author:profiles!transactions_user_id_fkey(*), category:categories(*)')
+      .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*)`)
       .gte('transaction_date', start)
       .lte('transaction_date', end)
       .order('transaction_date', { ascending: false })
@@ -789,7 +816,7 @@ export const supabaseService: DataService = {
     while (true) {
       let query = client
         .from('transactions')
-        .select('*, author:profiles!transactions_user_id_fkey(*), category:categories(*)')
+        .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*)`)
         .gte('transaction_date', startDate)
         .lte('transaction_date', endDate)
         .order('transaction_date', { ascending: false })
@@ -1275,7 +1302,7 @@ export const supabaseService: DataService = {
     const client = requireClient();
     let query = client
       .from('goals')
-      .select('*, goal_contributions(*, contributor:profiles!goal_contributions_user_id_fkey(*))')
+      .select(`*, goal_contributions(*, contributor:profiles!goal_contributions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}))`)
       .order('status', { ascending: true })
       .order('created_at', { ascending: false });
 
@@ -1297,7 +1324,7 @@ export const supabaseService: DataService = {
           user_id: String(c.user_id),
           amount: Number(c.amount),
           created_at: String(c.created_at),
-          contributor: (c.contributor as Profile | null) ?? null,
+          contributor: mapMinimalProfile(c.contributor),
         }))
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
@@ -1376,5 +1403,73 @@ export const supabaseService: DataService = {
       .single();
     if (error) throw translateError(error, 'Erro ao registrar contribuição.');
     return { ...data, amount: Number(data.amount) };
+  },
+
+  async exportUserPersonalData(userId: string) {
+    const client = requireClient();
+    const [
+      loadedProfile,
+      memberships,
+      txRes,
+      accRes,
+      stmtRes,
+      schedRes,
+      goalsRes,
+      auditRes,
+    ] = await Promise.all([
+      this.getProfile(userId),
+      this.getUserGroups(userId),
+      client
+        .from('transactions')
+        .select('*')
+        .eq('user_id', userId)
+        .order('transaction_date', { ascending: false })
+        .limit(5000),
+      client
+        .from('bank_accounts')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+      client
+        .from('bank_statements')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+      client
+        .from('scheduled_items')
+        .select('*')
+        .eq('user_id', userId)
+        .order('next_due_date', { ascending: true }),
+      client
+        .from('goals')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+      client
+        .from('audit_logs')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(500),
+    ]);
+
+    return buildLgpdExportPayload({
+      profile: loadedProfile,
+      memberships,
+      transactions: (txRes.data ?? []).map((r) => mapTransactionRecord(r as Record<string, unknown>)),
+      bankAccounts: (accRes.data ?? []).map((r) => mapBankAccountRow(r as Record<string, unknown>)),
+      bankStatements: (stmtRes.data ?? []).map((r) =>
+        mapBankStatementRow(r as Record<string, unknown>)
+      ),
+      scheduledItems: (schedRes.data ?? []).map((r) =>
+        mapScheduledItemRow(r as Record<string, unknown>)
+      ),
+      goals: (goalsRes.data ?? []).map((r) => ({
+        ...(r as Goal),
+        target_amount: Number((r as Record<string, unknown>).target_amount ?? 0),
+        current_amount: Number((r as Record<string, unknown>).current_amount ?? 0),
+      })),
+      auditLogs: (auditRes.data ?? []) as AuditLog[],
+    });
   },
 };

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { addMonthsToISO, formatMonthYear, getCurrentMonthPeriod, getTodayISO, shiftMonthPeriod } from '../lib/format';
+import { downloadLgpdJsonExport } from '../lib/lgpd';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   FREE_GROUP_MAX_MEMBERS,
@@ -12,6 +13,7 @@ import {
 import { syncCustomerToAsaas } from '../services/asaasService';
 import type { AuthUser, DataService, GroupAccessUpdate, UserAccessUpdate } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
+import { requestAccountDeletion } from '../services/lgpdService';
 import { supabaseService } from '../services/supabaseService';
 import type {
   AuditLog,
@@ -150,6 +152,8 @@ interface AppContextValue {
   setUserPlanBySuperAdmin: (targetUserId: string, planTier: PlanTier) => Promise<void>;
   updateUserAccessBySuperAdmin: (targetUserId: string, access: UserAccessUpdate) => Promise<void>;
   updateGroupAccessBySuperAdmin: (groupId: string, access: GroupAccessUpdate) => Promise<void>;
+  exportMyLgpdData: () => Promise<void>;
+  deleteMyAccount: (password: string, confirmation: string) => Promise<void>;
   updateProfile: (
     updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
   ) => Promise<void>;
@@ -878,6 +882,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
     },
     [isSuperAdmin, user, profile?.email, profile?.full_name, service, refreshAuditLogs, showToast]
+  );
+
+  const exportMyLgpdData = useCallback(async () => {
+    if (!user) throw new Error('Usuário não autenticado.');
+    const payload = await service.exportUserPersonalData(user.id);
+    downloadLgpdJsonExport(payload);
+    await service
+      .recordAuditLog({
+        userId: user.id,
+        actorEmail: profile?.email ?? user.email,
+        actorName: profile?.full_name ?? '',
+        action: 'lgpd_data_exported',
+        entityType: 'profiles',
+        entityId: user.id,
+        summary: 'Exportou cópia completa dos seus dados pessoais (Art. 18 LGPD)',
+      })
+      .catch(() => undefined);
+    await refreshAuditLogs();
+    showToast('Arquivo JSON com todos os seus dados pessoais baixado!');
+  }, [user, profile?.email, profile?.full_name, service, refreshAuditLogs, showToast]);
+
+  const deleteMyAccount = useCallback(
+    async (password: string, confirmation: string) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      if (mode === 'demo') {
+        showToast(
+          'No Modo Demonstração os dados fictícios ficam apenas neste navegador; use "Sair da Conta" ou "Restaurar".',
+          'info'
+        );
+        return;
+      }
+      await requestAccountDeletion({ password, confirmation });
+      await service.signOut().catch(() => undefined);
+      window.localStorage.removeItem(MODE_STORAGE_KEY);
+      window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
+      lastLoadedUserIdRef.current = null;
+      setNeedsWorkspaceSelection(false);
+      setUser(null);
+      setProfile(null);
+      setGroups([]);
+      clearWorkspaceScopedData();
+      setAllProfiles([]);
+      setAuditLogs([]);
+      service.clearReceiptUrlCache?.();
+      setWorkspaceToPersonal();
+      setActiveTab('home');
+      showToast('Sua conta e seus dados pessoais foram excluídos definitivamente.', 'info');
+    },
+    [user, mode, service, clearWorkspaceScopedData, setWorkspaceToPersonal, showToast]
   );
 
   const updateProfile = useCallback(
@@ -1650,6 +1703,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUserPlanBySuperAdmin,
     updateUserAccessBySuperAdmin,
     updateGroupAccessBySuperAdmin,
+    exportMyLgpdData,
+    deleteMyAccount,
     updateProfile,
     createPersonalAccount,
     createGroup,

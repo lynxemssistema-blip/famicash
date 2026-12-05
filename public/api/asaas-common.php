@@ -762,3 +762,50 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
         'isPaid' => $isPaid,
     ];
 }
+
+function userHasActiveProAccess(array $config, string $userId, array $profile): bool
+{
+    if (!empty($profile['is_super_admin'])) {
+        return true;
+    }
+
+    $now = time();
+    $planTier = (string) ($profile['plan_tier'] ?? 'free');
+    $planStatus = (string) ($profile['plan_status'] ?? 'active');
+    $planExpires = (string) ($profile['plan_expires_at'] ?? '');
+    if (
+        $planTier === 'pro'
+        && in_array($planStatus, ['active', 'canceled'], true)
+        && ($planExpires === '' || strtotime($planExpires) > $now)
+    ) {
+        return true;
+    }
+
+    $grpRes = supabaseAdminRequest(
+        $config,
+        'GET',
+        '/rest/v1/family_members?user_id=eq.' . rawurlencode($userId) . '&select=family_groups(space_kind,plan_tier,plan_status,plan_expires_at)'
+    );
+    if ($grpRes['status'] === 200 && is_array($grpRes['body'])) {
+        foreach ($grpRes['body'] as $row) {
+            if (!is_array($row) || !is_array($row['family_groups'] ?? null)) {
+                continue;
+            }
+            $grp = $row['family_groups'];
+            $sk = (string) ($grp['space_kind'] ?? 'group');
+            $gTier = (string) ($grp['plan_tier'] ?? 'free');
+            $gStatus = (string) ($grp['plan_status'] ?? 'active');
+            $gExpires = (string) ($grp['plan_expires_at'] ?? '');
+            if (
+                $sk === 'group'
+                && $gTier !== 'free'
+                && in_array($gStatus, ['active', 'canceled'], true)
+                && ($gExpires === '' || strtotime($gExpires) > $now)
+            ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}

@@ -76,7 +76,7 @@ $rawBody = file_get_contents('php://input');
 $data = json_decode($rawBody ?: '{}', true);
 $email = is_array($data) && isset($data['email']) ? strtolower(trim((string) $data['email'])) : '';
 
-if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+if ($email === '' || preg_match('/[\r\n]/', $email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
     http_response_code(400);
     echo json_encode(['error' => 'Informe um e-mail válido.']);
     exit;
@@ -178,7 +178,8 @@ function sendViaHostingerSmtp(
     try {
         smtpExpect($socket, [220], 'banner');
 
-        $serverHost = $_SERVER['HTTP_HOST'] ?? 'famicash.lynxems.com.br';
+        $appHost = parse_url((string) ($config['APP_URL'] ?? 'https://famicash.lynxems.com.br'), PHP_URL_HOST);
+        $serverHost = (is_string($appHost) && $appHost !== '') ? $appHost : 'famicash.lynxems.com.br';
         fwrite($socket, "EHLO {$serverHost}\r\n");
         smtpExpect($socket, [250], 'EHLO');
 
@@ -275,7 +276,8 @@ try {
         exit;
     }
     $userId = (string) $profile['id'];
-    $displayName = trim((string) ($profile['full_name'] ?? '')) ?: explode('@', $email)[0];
+    $rawDisplay = str_replace(["\r", "\n"], ' ', trim((string) ($profile['full_name'] ?? '')));
+    $displayName = $rawDisplay !== '' ? mb_substr($rawDisplay, 0, 80) : explode('@', $email)[0];
     $tempPassword = generateTempPassword();
 
     $authUpdate = supabaseRequest(

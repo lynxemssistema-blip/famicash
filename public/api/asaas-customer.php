@@ -19,6 +19,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 try {
     $config = loadAppConfig();
     $auth = authenticateJwtUser($config);
+
+    if (!checkFileRateLimit('customer:' . $auth['userId'], 20, 900)) {
+        http_response_code(429);
+        echo json_encode(['error' => 'Muitas solicitações seguidas. Aguarde alguns minutos.']);
+        exit;
+    }
+
     $rawBody = file_get_contents('php://input');
     $input = json_decode($rawBody ?: '{}', true);
     if (!is_array($input)) {

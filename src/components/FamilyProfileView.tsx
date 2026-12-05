@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Crown,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -15,6 +16,7 @@ import {
   RotateCcw,
   Share2,
   Shield,
+  ShieldCheck,
   Trash2,
   UserCheck,
   Users,
@@ -40,6 +42,7 @@ import type { BillingPlanKey } from '../types/database';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
 import { CategoryManagerPanel } from './CategoryManagerPanel';
+import { PrivacyTermsModal, type LegalModalTab } from './PrivacyTermsModal';
 
 interface FamilyProfileViewProps {
   onOpenGroupAction: (mode?: 'personal' | 'create' | 'join') => void;
@@ -76,6 +79,8 @@ export function FamilyProfileView({
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
     removeGroupMember,
+    exportMyLgpdData,
+    deleteMyAccount,
     switchDemoProfile,
     resetDemo,
     signOut,
@@ -98,6 +103,12 @@ export function FamilyProfileView({
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalModalTab | null>(null);
+  const [exportingLgpd, setExportingLgpd] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteWord, setDeleteWord] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
@@ -195,6 +206,33 @@ export function FamilyProfileView({
       );
     } finally {
       setSavingAvatar(false);
+    }
+  }
+
+  async function handleExportLgpd() {
+    setExportingLgpd(true);
+    try {
+      await exportMyLgpdData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao exportar dados.', 'error');
+    } finally {
+      setExportingLgpd(false);
+    }
+  }
+
+  async function handleConfirmDeleteAccount(e: FormEvent) {
+    e.preventDefault();
+    if (deleteWord.trim().toUpperCase() !== 'EXCLUIR') {
+      showToast('Digite EXCLUIR para confirmar.', 'error');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await deleteMyAccount(deletePassword, deleteWord.trim().toUpperCase());
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível excluir a conta.', 'error');
+    } finally {
+      setDeletingAccount(false);
     }
   }
 
@@ -822,6 +860,118 @@ export function FamilyProfileView({
 
       {/* AUDIT HISTORY */}
       <AuditHistorySection />
+
+      {/* PRIVACY & LGPD RIGHTS */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <h3 className="text-sm font-bold text-slate-900">Privacidade &amp; LGPD</h3>
+          </div>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
+            Lei 13.709/2018
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Consulte a política de privacidade, baixe uma cópia completa dos seus dados (portabilidade)
+          ou solicite a exclusão definitiva da sua conta.
+          {profile?.privacy_accepted_at && (
+            <>
+              {' '}
+              Consentimento registrado em{' '}
+              <strong>{formatDateBR(profile.privacy_accepted_at)}</strong>.
+            </>
+          )}
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('privacy')}
+            className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
+          >
+            Política &amp; Termos (LGPD)
+          </button>
+          <button
+            type="button"
+            disabled={exportingLgpd}
+            onClick={handleExportLgpd}
+            className="py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{exportingLgpd ? 'Gerando JSON...' : 'Exportar Meus Dados (JSON)'}</span>
+          </button>
+        </div>
+
+        {!isSuperAdmin && (
+          <div className="pt-1 border-t border-slate-100 space-y-2.5">
+            {!showDeleteConfirm ? (
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="text-[11px] font-semibold text-rose-600 hover:underline inline-flex items-center gap-1"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Excluir minha conta e meus dados pessoais (Art. 18, VI)</span>
+              </button>
+            ) : (
+              <form
+                onSubmit={handleConfirmDeleteAccount}
+                className="rounded-2xl bg-rose-50 border border-rose-200 p-3 space-y-2.5"
+              >
+                <p className="text-[11px] text-rose-900 font-semibold leading-relaxed">
+                  Ação irreversível: sua conta, contas individuais e comprovantes pessoais serão
+                  excluídos permanentemente. Recomendamos exportar seus dados antes.
+                </p>
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Digite sua senha atual"
+                  required={mode !== 'demo'}
+                  className="w-full px-3 py-2 rounded-xl border border-rose-200 bg-white text-xs"
+                />
+                <input
+                  type="text"
+                  value={deleteWord}
+                  onChange={(e) => setDeleteWord(e.target.value)}
+                  placeholder='Digite "EXCLUIR" para confirmar'
+                  required
+                  className="w-full px-3 py-2 rounded-xl border border-rose-200 bg-white text-xs uppercase"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteConfirm(false);
+                      setDeletePassword('');
+                      setDeleteWord('');
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={deletingAccount}
+                    className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold"
+                  >
+                    {deletingAccount ? 'Excluindo...' : 'Confirmar Exclusão'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </section>
+
+      <PrivacyTermsModal
+        open={legalModalTab !== null}
+        tab={legalModalTab ?? 'privacy'}
+        onChangeTab={(next) => setLegalModalTab(next)}
+        onClose={() => setLegalModalTab(null)}
+      />
 
       {/* DEMO MODE MULTI-USER SWITCHER */}
       {mode === 'demo' && (
