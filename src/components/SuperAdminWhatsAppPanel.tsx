@@ -31,6 +31,13 @@ import {
   parseDateTimeBRToIso,
 } from '../lib/format';
 import {
+  isWaAutoRunnerEnabled,
+  notifyWaQueueUpdated,
+  setWaAutoRunnerEnabled,
+  WA_AUTO_RUNNER_CHANGE_EVENT,
+  WA_WORKER_TICK_EVENT,
+} from '../lib/waAutoRunner';
+import {
   buildUniqueWhatsAppMessage,
   FAMICASH_CREATIVES,
   MAX_WA_DELAY_SECONDS,
@@ -60,7 +67,7 @@ export function SuperAdminWhatsAppPanel() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [creatingCampaign, setCreatingCampaign] = useState(false);
   const [runningWorker, setRunningWorker] = useState(false);
-  const [autoRunnerEnabled, setAutoRunnerEnabled] = useState(false);
+  const [autoRunnerEnabled, setAutoRunnerEnabled] = useState(() => isWaAutoRunnerEnabled());
   const [configExpanded, setConfigExpanded] = useState(false);
   const [overview, setOverview] = useState<EvolutionOverviewResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -138,32 +145,25 @@ export function SuperAdminWhatsAppPanel() {
     loadData();
   }, [loadData]);
 
-  // Auto-runner interval when toggled on by Super Admin
+  // Sync toggle state and live funnel list with the global background runner in AppShell
   useEffect(() => {
-    if (!autoRunnerEnabled || mode === 'demo') return;
-    let active = true;
-    const tick = async () => {
-      try {
-        const res = await runEvolutionWorkerStep();
-        if (!active) return;
-        if (res.processed > 0) {
-          await loadData();
-        }
-        if (!res.nextScheduledFor) {
-          setAutoRunnerEnabled(false);
-          showToast('Todos os envios da fila foram processados!', 'info');
-        }
-      } catch {
-        // Keep running calmly on transient network blips
+    const syncToggle = () => {
+      setAutoRunnerEnabled(isWaAutoRunnerEnabled());
+    };
+    const handleWorkerTick = () => {
+      if (mode !== 'demo') {
+        void loadData();
       }
     };
-    tick();
-    const timer = window.setInterval(tick, 15000);
+    window.addEventListener(WA_AUTO_RUNNER_CHANGE_EVENT, syncToggle);
+    window.addEventListener('storage', syncToggle);
+    window.addEventListener(WA_WORKER_TICK_EVENT, handleWorkerTick);
     return () => {
-      active = false;
-      window.clearInterval(timer);
+      window.removeEventListener(WA_AUTO_RUNNER_CHANGE_EVENT, syncToggle);
+      window.removeEventListener('storage', syncToggle);
+      window.removeEventListener(WA_WORKER_TICK_EVENT, handleWorkerTick);
     };
-  }, [autoRunnerEnabled, mode, loadData, showToast]);
+  }, [mode, loadData]);
 
   const contacts = useMemo(() => overview?.contacts ?? [], [overview]);
   const instances = useMemo(() => overview?.instances ?? [], [overview]);
@@ -313,6 +313,7 @@ export function SuperAdminWhatsAppPanel() {
       });
       setSelectedContactIds([]);
       await loadData();
+      notifyWaQueueUpdated();
       setSubTab('funnel');
       showToast(
         `Campanha criada: ${res.queuedCount} contato(s) agendado(s) (${res.skippedMonthly} bloqueado(s) pelo limite de 1/mês)!`
@@ -346,6 +347,9 @@ export function SuperAdminWhatsAppPanel() {
     try {
       await updateWhatsAppCampaignStatus(campaignId, op);
       await loadData();
+      if (op === 'resume') {
+        notifyWaQueueUpdated();
+      }
       showToast(
         op === 'pause'
           ? 'Campanha pausada.'
@@ -1048,7 +1052,17 @@ export function SuperAdminWhatsAppPanel() {
 
               <button
                 type="button"
-                onClick={() => setAutoRunnerEnabled((v) => !v)}
+                onClick={() => {
+                  const next = !autoRunnerEnabled;
+                  setWaAutoRunnerEnabled(next);
+                  setAutoRunnerEnabled(next);
+                  showToast(
+                    next
+                      ? 'Auto-envio em segundo plano ativado!'
+                      : 'Auto-envio em segundo plano pausado.',
+                    'info'
+                  );
+                }}
                 className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 border ${
                   autoRunnerEnabled
                     ? 'bg-emerald-600 border-emerald-600 text-white'
@@ -1058,18 +1072,20 @@ export function SuperAdminWhatsAppPanel() {
                 {autoRunnerEnabled ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
-                    <span>Auto-envio Ativo (15s)</span>
+                    <span>Auto-envio Global Ativo</span>
                   </>
                 ) : (
                   <>
                     <Play className="w-3.5 h-3.5" />
-                    <span>Ligar Auto-envio ao Vivo</span>
+                    <span>Ativar Auto-envio Global</span>
                   </>
                 )}
               </button>
             </div>
             <span className="text-[10px] text-slate-500">
-              Respeita os intervalos programados (0,3–2,3 min)
+              {autoRunnerEnabled
+                ? 'Roda automaticamente com qualquer tela do FamiCash aberta (0,3–2,3 min)'
+                : 'Pausado no navegador (Cron da Hostinger continua funcionando se configurado)'}
             </span>
           </div>
 

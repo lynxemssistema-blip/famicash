@@ -25,6 +25,15 @@ import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { isBillingPlanKey } from './lib/plans';
 import type { ReportFilter } from './lib/reports';
+import {
+  getNextWorkerPollDelayMs,
+  isWaAutoRunnerEnabled,
+  tryAcquireWorkerLease,
+  WA_AUTO_RUNNER_CHANGE_EVENT,
+  WA_QUEUE_UPDATED_EVENT,
+  WA_WORKER_TICK_EVENT,
+} from './lib/waAutoRunner';
+import { runEvolutionWorkerStep } from './services/evolutionService';
 import type {
   BankAccount,
   BillingPlanKey,
@@ -35,6 +44,7 @@ import type {
 
 function AppShell() {
   const {
+    mode,
     user,
     isInitializing,
     mustChangePassword,
@@ -42,6 +52,7 @@ function AppShell() {
     activeTab,
     isPro,
     isSuperAdmin,
+    showToast,
   } = useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -85,6 +96,99 @@ function AppShell() {
       setSubscriptionModalOpen(true);
     }
   }, [user, mustChangePassword]);
+
+  // Global background WhatsApp campaign runner whenever Super Admin has any page open
+  useEffect(() => {
+    if (mode !== 'supabase' || !user || !isSuperAdmin || mustChangePassword) {
+      return;
+    }
+
+    let cancelled = false;
+    let inFlight = false;
+    let timeoutId: number | null = null;
+
+    const clearTimer = () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      clearTimer();
+      if (!cancelled) {
+        timeoutId = window.setTimeout(() => {
+          void runTick(false);
+        }, delayMs);
+      }
+    };
+
+    const runTick = async (force = false) => {
+      if (cancelled || inFlight || !isWaAutoRunnerEnabled()) {
+        scheduleNext(15_000);
+        return;
+      }
+      if (!force && !tryAcquireWorkerLease()) {
+        scheduleNext(15_000);
+        return;
+      }
+
+      inFlight = true;
+      let nextDelay = 60_000;
+      try {
+        const res = await runEvolutionWorkerStep();
+        if (cancelled) return;
+        if (res.processed > 0) {
+          window.dispatchEvent(new CustomEvent(WA_WORKER_TICK_EVENT, { detail: res }));
+        }
+        if (res.sent > 0) {
+          showToast(
+            `WhatsApp: ${res.sent} envio(s) programado(s) disparado(s)!`,
+            'info'
+          );
+        }
+        nextDelay = getNextWorkerPollDelayMs(res.nextScheduledFor);
+      } catch {
+        // Silent backoff on transient network errors or local dev mode
+        nextDelay = 60_000;
+      } finally {
+        inFlight = false;
+        scheduleNext(nextDelay);
+      }
+    };
+
+    const onQueueUpdated = () => {
+      clearTimer();
+      void runTick(true);
+    };
+
+    const onRunnerChange = () => {
+      if (isWaAutoRunnerEnabled()) {
+        clearTimer();
+        void runTick(true);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && isWaAutoRunnerEnabled()) {
+        clearTimer();
+        void runTick(false);
+      }
+    };
+
+    scheduleNext(3_000);
+    window.addEventListener(WA_QUEUE_UPDATED_EVENT, onQueueUpdated);
+    window.addEventListener(WA_AUTO_RUNNER_CHANGE_EVENT, onRunnerChange);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      clearTimer();
+      window.removeEventListener(WA_QUEUE_UPDATED_EVENT, onQueueUpdated);
+      window.removeEventListener(WA_AUTO_RUNNER_CHANGE_EVENT, onRunnerChange);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [mode, user, isSuperAdmin, mustChangePassword, showToast]);
 
   if (isInitializing) {
     return (

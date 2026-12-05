@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import htaccessRaw from '../../public/.htaccess?raw';
 import evolutionAdminPhp from '../../public/api/evolution-admin.php?raw';
 import evolutionCommonPhp from '../../public/api/evolution-common.php?raw';
@@ -21,6 +21,12 @@ import {
   parseDateBRToEndIso,
   parseDateTimeBRToIso,
 } from '../lib/format';
+import {
+  getNextWorkerPollDelayMs,
+  isWaAutoRunnerEnabled,
+  setWaAutoRunnerEnabled,
+  tryAcquireWorkerLease,
+} from '../lib/waAutoRunner';
 
 describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => {
   it('generates varied, concise FamiCash + Versão Grátis messages for every recipient', () => {
@@ -96,5 +102,41 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     expect(formatDateTimeBR(iso)).toBe('05/12/2026 18:45');
 
     expect(() => parseDateTimeBRToIso('05/12/2026', '25:99')).toThrow();
+  });
+
+  it('manages global auto-runner default, cross-tab lease and adaptive polling cleanly', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    });
+
+    try {
+      expect(isWaAutoRunnerEnabled()).toBe(true);
+      setWaAutoRunnerEnabled(false);
+      expect(isWaAutoRunnerEnabled()).toBe(false);
+      setWaAutoRunnerEnabled(true);
+      expect(isWaAutoRunnerEnabled()).toBe(true);
+
+      expect(tryAcquireWorkerLease(1000, 12000)).toBe(true);
+      expect(tryAcquireWorkerLease(5000, 12000)).toBe(false);
+      expect(tryAcquireWorkerLease(14000, 12000)).toBe(true);
+
+      const baseNow = Date.UTC(2026, 11, 5, 22, 0, 0);
+      expect(getNextWorkerPollDelayMs(null, baseNow)).toBe(60000);
+      expect(
+        getNextWorkerPollDelayMs(new Date(baseNow + 5000).toISOString(), baseNow)
+      ).toBe(15000);
+      expect(
+        getNextWorkerPollDelayMs(new Date(baseNow + 120000).toISOString(), baseNow)
+      ).toBeLessThanOrEqual(30000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
