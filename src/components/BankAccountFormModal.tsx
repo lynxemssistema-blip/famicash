@@ -34,6 +34,19 @@ export function BankAccountFormModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const isEditing = Boolean(editingAccount);
+
+  function handleBankNameChange(nextBank: string) {
+    const prevBank = bankName.trim();
+    setBankName(nextBank);
+    const cleanNext = nextBank.trim();
+    if (!prevBank || !cleanNext) return;
+    const trimmedNick = nickname.trim();
+    if (trimmedNick.toLowerCase().startsWith(prevBank.toLowerCase())) {
+      setNickname(`${cleanNext}${trimmedNick.slice(prevBank.length)}`);
+    } else if (trimmedNick.toLowerCase().startsWith(`cartão ${prevBank.toLowerCase()}`)) {
+      setNickname(`Cartão ${cleanNext}${trimmedNick.slice(`Cartão ${prevBank}`.length)}`);
+    }
+  }
   const canModify =
     !editingAccount ||
     isSuperAdmin ||
@@ -172,12 +185,12 @@ export function BankAccountFormModal({
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-slate-700">Banco / Instituição</label>
             <div className="flex flex-wrap gap-1.5">
-              {BANK_CHOICES.slice(0, 6).map((b) => (
+              {BANK_CHOICES.map((b) => (
                 <button
                   key={b}
                   type="button"
                   disabled={!canModify}
-                  onClick={() => setBankName(b === 'Outro banco' ? '' : b)}
+                  onClick={() => handleBankNameChange(b === 'Outro banco' ? '' : b)}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
                     bankName === b
                       ? 'bg-slate-900 text-white'
@@ -192,8 +205,8 @@ export function BankAccountFormModal({
               type="text"
               disabled={!canModify}
               value={bankName}
-              onChange={(e) => setBankName(e.target.value)}
-              placeholder="Nome do banco (ex.: Nubank, C6 Bank, Itaú)"
+              onChange={(e) => handleBankNameChange(e.target.value)}
+              placeholder="Nome do banco (ex.: Inter, Nubank, C6 Bank, Itaú)"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
               required
             />

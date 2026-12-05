@@ -1,3 +1,4 @@
+import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { dataUrlToBlob } from '../lib/imageCompress';
 import { supabase } from '../lib/supabase';
 
@@ -748,20 +749,71 @@ export const supabaseService: DataService = {
   async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
     if (inputs.length === 0) return [];
     const client = requireClient();
-    const seenExternalIds = new Set<string>();
-    const rows = inputs.map((input, i) => {
+
+    // Determine workspace and date range for existing duplicate check
+    const batchGroupId = inputs[0]?.group_id ?? null;
+    let minDate = inputs[0].transaction_date.slice(0, 10);
+    let maxDate = minDate;
+    for (const inp of inputs) {
+      const d = inp.transaction_date.slice(0, 10);
+      if (d < minDate) minDate = d;
+      if (d > maxDate) maxDate = d;
+    }
+
+    const existingInRange = await this.getTransactionsByDateRange(
+      userId,
+      batchGroupId,
+      minDate,
+      maxDate
+    );
+    const existingExternalIds = new Set<string>();
+    const existingFingerprintCounts = new Map<string, number>();
+    for (const tx of existingInRange) {
+      if (tx.external_id) existingExternalIds.add(tx.external_id);
+      const fp = buildTransactionFingerprint(
+        tx.transaction_date,
+        tx.type,
+        tx.amount,
+        tx.description
+      );
+      existingFingerprintCounts.set(fp, (existingFingerprintCounts.get(fp) ?? 0) + 1);
+    }
+
+    const rowsToInsert: Array<Record<string, unknown>> = [];
+    inputs.forEach((input, i) => {
       let externalId = input.external_id ?? null;
+      if (externalId && existingExternalIds.has(externalId)) {
+        return; // skip exact external_id duplicate already saved
+      }
+
+      const fp = buildTransactionFingerprint(
+        input.transaction_date,
+        input.type,
+        input.amount,
+        input.description.trim()
+      );
+      const existingMatchCount = existingFingerprintCounts.get(fp) ?? 0;
+      if (existingMatchCount > 0 && (input.bank_statement_id || input.external_id)) {
+        existingFingerprintCounts.set(fp, existingMatchCount - 1);
+        return; // disregard repeated row already in DB
+      }
+
       if (externalId) {
-        if (seenExternalIds.has(externalId)) {
+        // Guard against intra-batch collision (should not occur after parser dedup)
+        if (rowsToInsert.some((r) => r.external_id === externalId)) {
           let suffix = i;
-          while (seenExternalIds.has(`${externalId}_batch${suffix}`)) {
+          while (
+            existingExternalIds.has(`${externalId}_batch${suffix}`) ||
+            rowsToInsert.some((r) => r.external_id === `${externalId}_batch${suffix}`)
+          ) {
             suffix++;
           }
           externalId = `${externalId}_batch${suffix}`;
         }
-        seenExternalIds.add(externalId);
+        existingExternalIds.add(externalId);
       }
-      return {
+
+      rowsToInsert.push({
         user_id: userId,
         group_id: input.group_id,
         category_id: input.category_id,
@@ -777,17 +829,46 @@ export const supabaseService: DataService = {
         scheduled_item_id: input.scheduled_item_id ?? null,
         bank_name: input.bank_name ?? null,
         external_id: externalId,
-      };
+      });
     });
+
+    if (rowsToInsert.length === 0) return [];
 
     const chunkSize = 200;
     const inserted: Transaction[] = [];
-    for (let offset = 0; offset < rows.length; offset += chunkSize) {
-      const chunk = rows.slice(offset, offset + chunkSize);
+    for (let offset = 0; offset < rowsToInsert.length; offset += chunkSize) {
+      const chunk = rowsToInsert.slice(offset, offset + chunkSize);
       const { data, error } = await client.from('transactions').insert(chunk).select('*');
-      if (error) throw translateError(error, 'Erro ao importar lançamentos do extrato.');
-      for (const r of data ?? []) {
-        inserted.push(mapTransactionRecord(r as Record<string, unknown>));
+      if (error) {
+        const errObj = error as { code?: string; message?: string };
+        const isDuplicate =
+          errObj.code === '23505' || (errObj.message ?? '').includes('duplicate key value');
+        if (!isDuplicate) {
+          throw translateError(error, 'Erro ao importar lançamentos do extrato.');
+        }
+        // Fallback: insert row-by-row ignoring 23505 conflicts
+        for (const singleRow of chunk) {
+          const { data: singleData, error: singleErr } = await client
+            .from('transactions')
+            .insert(singleRow)
+            .select('*')
+            .maybeSingle();
+          if (singleErr) {
+            const sObj = singleErr as { code?: string; message?: string };
+            const sDup = sObj.code === '23505' || (sObj.message ?? '').includes('duplicate key value');
+            if (!sDup) {
+              throw translateError(singleErr, 'Erro ao importar lançamentos do extrato.');
+            }
+            continue;
+          }
+          if (singleData) {
+            inserted.push(mapTransactionRecord(singleData as Record<string, unknown>));
+          }
+        }
+      } else {
+        for (const r of data ?? []) {
+          inserted.push(mapTransactionRecord(r as Record<string, unknown>));
+        }
       }
     }
     return inserted;
@@ -967,6 +1048,20 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar conta ou cartão.');
+
+    if (payload.bank_name) {
+      await Promise.all([
+        client
+          .from('bank_statements')
+          .update({ bank_name: payload.bank_name })
+          .eq('bank_account_id', accountId),
+        client
+          .from('transactions')
+          .update({ bank_name: payload.bank_name })
+          .eq('bank_account_id', accountId),
+      ]).catch(() => undefined);
+    }
+
     return mapBankAccountRow(data as Record<string, unknown>);
   },
 

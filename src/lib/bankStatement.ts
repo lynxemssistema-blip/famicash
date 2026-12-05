@@ -152,6 +152,17 @@ export function deterministicExternalId(
   return `stmt_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+export function buildTransactionFingerprint(
+  date: string,
+  type: TransactionType,
+  amount: number,
+  description: string
+): string {
+  const iso = date.slice(0, 10);
+  const rounded = (Math.round(Math.abs(amount) * 100) / 100).toFixed(2);
+  return `${iso}|${type}|${rounded}|${normalizeText(description)}`;
+}
+
 export function suggestCategoryForDescription(
   description: string,
   type: TransactionType,
@@ -846,7 +857,7 @@ export function reconcileStatementEntries(
     }
   }
 
-  // Pass 1: exact external_id match -> duplicate (do not re-import)
+  // Pass 1A: exact external_id match -> duplicate (do not re-import)
   for (let i = 0; i < parsed.entries.length; i++) {
     const entry = parsed.entries[i];
     const dup = extIdMap.get(entry.external_id);
@@ -869,8 +880,46 @@ export function reconcileStatementEntries(
     }
   }
 
-  // Pass 2: exact amount + same type + date within +-3 days -> matched
+  // Pass 1B: exact content / already-reconciled match (same date + type + amount + exact or overlapping reconciled description)
+  const stillPendingIdx: number[] = [];
   for (const idx of pendingIdx) {
+    const entry = rows[idx].entry;
+    const entryDate = entry.transaction_date.slice(0, 10);
+    const entryDescNorm = normalizeText(entry.description);
+
+    let contentDup: TransactionWithRelations | null = null;
+    for (const tx of existingTransactions) {
+      if (usedExistingIds.has(tx.id)) continue;
+      if (tx.type !== entry.type) continue;
+      if (tx.transaction_date.slice(0, 10) !== entryDate) continue;
+      if (Math.abs(tx.amount - entry.amount) >= 0.01) continue;
+
+      const txDescNorm = normalizeText(tx.description);
+      if (
+        txDescNorm === entryDescNorm ||
+        (Boolean(tx.reconciled) && tokenOverlapScore(entry.description, tx.description) > 0)
+      ) {
+        contentDup = tx;
+        break;
+      }
+    }
+
+    if (contentDup) {
+      usedExistingIds.add(contentDup.id);
+      rows[idx] = {
+        entry,
+        status: 'duplicate',
+        selected: false,
+        matchedTransaction: contentDup,
+        daysDiff: 0,
+      };
+    } else {
+      stillPendingIdx.push(idx);
+    }
+  }
+
+  // Pass 2: fuzzy match with unreconciled manual/photo entries (exact amount + same type + date within +-3 days)
+  for (const idx of stillPendingIdx) {
     const entry = rows[idx].entry;
     const entryDays = isoDateToEpochDays(entry.transaction_date);
 
@@ -880,6 +929,7 @@ export function reconcileStatementEntries(
 
     for (const tx of existingTransactions) {
       if (usedExistingIds.has(tx.id)) continue;
+      if (tx.reconciled) continue;
       if (tx.type !== entry.type) continue;
       if (Math.abs(tx.amount - entry.amount) >= 0.01) continue;
 

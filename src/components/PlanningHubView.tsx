@@ -433,6 +433,10 @@ export function PlanningHubView({
                         Limite: {formatCurrency(acc.credit_limit)}
                       </p>
                     )}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-600 mt-0.5">
+                      <Pencil className="w-2.5 h-2.5" />
+                      <span>Editar</span>
+                    </span>
                   </div>
                 </button>
               ))}

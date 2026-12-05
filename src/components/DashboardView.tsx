@@ -86,10 +86,10 @@ export function DashboardView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <FinancialThermometer />
 
-      {/* AI Receipt Scanner Quick Action */}
+      {/* Compact Quick Actions Grid */}
       <div>
         <input
           ref={cameraInputRef}
@@ -99,78 +99,72 @@ export function DashboardView({
           onChange={handleCameraPick}
           className="hidden"
         />
-        <button
-          type="button"
-          onClick={() => {
-            if (isPro) {
-              cameraInputRef.current?.click();
-            } else {
-              onOpenSubscription('pro_yearly');
-            }
-          }}
-          className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] text-white p-3.5 shadow-md shadow-emerald-600/20 flex items-center justify-between gap-3 transition-all text-left"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Camera className="w-5 h-5" />
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            aria-label="Escanear Notinha com IA"
+            onClick={() => {
+              if (isPro) {
+                cameraInputRef.current?.click();
+              } else {
+                onOpenSubscription('pro_yearly');
+              }
+            }}
+            className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.98] text-white p-2.5 shadow-sm shadow-emerald-600/20 flex flex-col items-start justify-between gap-2 transition-all text-left"
+          >
+            <span className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Camera className="w-4 h-4" />
             </span>
-            <div className="min-w-0">
-              <p className="text-sm font-bold leading-tight flex items-center gap-1.5">
-                <span>Escanear Notinha com IA</span>
-                <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+            <div className="min-w-0 w-full">
+              <p className="text-xs font-bold leading-tight flex items-center gap-1 truncate">
+                <span className="truncate">Notinha IA</span>
+                <Sparkles className="w-3 h-3 text-amber-200 shrink-0" />
               </p>
-              <p className="text-[11px] text-emerald-50/90 truncate mt-0.5">
-                Tire foto da notinha ou comprovante — a IA preenche e salva a foto no lançamento
+              <p className="text-[10px] text-emerald-50/85 truncate mt-0.5">
+                Foto / Cupom
               </p>
             </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-emerald-100 shrink-0" />
-        </button>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Importar Extrato / Fatura e Conciliar"
+            onClick={onOpenReconciliation}
+            className="rounded-2xl bg-white hover:bg-sky-50/70 active:scale-[0.98] border border-sky-200/80 p-2.5 shadow-xs flex flex-col items-start justify-between gap-2 transition-all text-left"
+          >
+            <span className="w-8 h-8 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+              <Landmark className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 w-full">
+              <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+                Extrato
+              </p>
+              <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                OFX / CSV / PDF
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Emitir Relatórios Financeiros"
+            onClick={onOpenReports}
+            className="rounded-2xl bg-white hover:bg-violet-50/70 active:scale-[0.98] border border-violet-200/80 p-2.5 shadow-xs flex flex-col items-start justify-between gap-2 transition-all text-left"
+          >
+            <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <FileBarChart2 className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 w-full">
+              <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+                Relatórios
+              </p>
+              <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                PDF / Excel
+              </p>
+            </div>
+          </button>
+        </div>
       </div>
-
-      {/* Bank Statement & Credit Card Reconciliation Quick Action */}
-      <button
-        type="button"
-        onClick={onOpenReconciliation}
-        className="w-full rounded-2xl bg-white hover:bg-sky-50/70 active:scale-[0.99] border border-sky-200/80 p-3.5 shadow-xs flex items-center justify-between gap-3 transition-all text-left"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-            <Landmark className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">
-              Importar Extrato / Fatura e Conciliar
-            </p>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">
-              Nubank, C6, Itaú, BB • OFX, CSV e PDF com auto-identificação
-            </p>
-          </div>
-        </div>
-        <ChevronRight className="w-4 h-4 text-sky-600 shrink-0" />
-      </button>
-
-      {/* Financial Reports Quick Action */}
-      <button
-        type="button"
-        onClick={onOpenReports}
-        className="w-full rounded-2xl bg-white hover:bg-violet-50/70 active:scale-[0.99] border border-violet-200/80 p-3.5 shadow-xs flex items-center justify-between gap-3 transition-all text-left"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-            <FileBarChart2 className="w-5 h-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">
-              Emitir Relatórios Financeiros
-            </p>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">
-              Por categoria, descrição ou pessoa • PDF, Excel (CSV) e WhatsApp
-            </p>
-          </div>
-        </div>
-        <ChevronRight className="w-4 h-4 text-violet-600 shrink-0" />
-      </button>
 
       {/* Main Page Subscription Hiring / Management Card */}
       {!isPro ? (

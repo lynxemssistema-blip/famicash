@@ -1,3 +1,4 @@
+import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
 import type {
@@ -1108,8 +1109,44 @@ export const demoService: DataService = {
   },
 
   async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
+    if (inputs.length === 0) return [];
+    const store = loadStore();
+    const batchGroupId = inputs[0]?.group_id ?? null;
+    const existingWorkspaceTxs = store.transactions.filter((t) =>
+      batchGroupId ? t.group_id === batchGroupId : t.group_id === null && t.user_id === userId
+    );
+    const existingExternalIds = new Set<string>();
+    const existingFingerprintCounts = new Map<string, number>();
+    for (const tx of existingWorkspaceTxs) {
+      if (tx.external_id) existingExternalIds.add(tx.external_id);
+      const fp = buildTransactionFingerprint(
+        tx.transaction_date,
+        tx.type,
+        tx.amount,
+        tx.description
+      );
+      existingFingerprintCounts.set(fp, (existingFingerprintCounts.get(fp) ?? 0) + 1);
+    }
+
     const created: Transaction[] = [];
     for (const input of inputs) {
+      if (input.external_id && existingExternalIds.has(input.external_id)) {
+        continue;
+      }
+      const fp = buildTransactionFingerprint(
+        input.transaction_date,
+        input.type,
+        input.amount,
+        input.description.trim()
+      );
+      const existingCount = existingFingerprintCounts.get(fp) ?? 0;
+      if (existingCount > 0 && (input.bank_statement_id || input.external_id)) {
+        existingFingerprintCounts.set(fp, existingCount - 1);
+        continue;
+      }
+      if (input.external_id) {
+        existingExternalIds.add(input.external_id);
+      }
       created.push(await this.createTransaction(userId, input));
     }
     return created;
@@ -1212,7 +1249,20 @@ export const demoService: DataService = {
     const store = loadStore();
     const idx = (store.bankAccounts ?? []).findIndex((a) => a.id === accountId);
     if (idx === -1) throw new Error('Conta bancária não encontrada.');
-    store.bankAccounts[idx] = { ...store.bankAccounts[idx], ...updates };
+    const cleaned = {
+      ...updates,
+      ...(updates.bank_name !== undefined ? { bank_name: updates.bank_name.trim() } : {}),
+      ...(updates.nickname !== undefined ? { nickname: updates.nickname.trim() } : {}),
+    };
+    store.bankAccounts[idx] = { ...store.bankAccounts[idx], ...cleaned };
+    if (cleaned.bank_name) {
+      store.bankStatements = (store.bankStatements ?? []).map((st) =>
+        st.bank_account_id === accountId ? { ...st, bank_name: cleaned.bank_name! } : st
+      );
+      store.transactions = store.transactions.map((tx) =>
+        tx.bank_account_id === accountId ? { ...tx, bank_name: cleaned.bank_name! } : tx
+      );
+    }
     saveStore(store);
     return { ...store.bankAccounts[idx] };
   },

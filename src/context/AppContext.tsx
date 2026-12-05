@@ -30,7 +30,7 @@ import type {
   UserGroupMembership,
   Workspace,
 } from '../types/database';
-import type { ParsedStatementEntry } from '../lib/bankStatement';
+import { deterministicExternalId, type ParsedStatementEntry } from '../lib/bankStatement';
 
 export type AppMode = 'supabase' | 'demo';
 export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
@@ -1171,11 +1171,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (hasOpeningEntry && params.openingBalance !== null) {
         const openingDate =
           params.periodStart ?? params.newEntries[0]?.transaction_date ?? getTodayISO();
+        const openingType: TransactionType = params.openingBalance > 0 ? 'income' : 'expense';
+        const openingAmt = Math.round(Math.abs(params.openingBalance) * 100) / 100;
+        const openingExtId = `opening_${deterministicExternalId(
+          params.bankName,
+          openingDate,
+          openingType,
+          openingAmt,
+          `saldo_inicial_${params.accountNumber || 'default'}`,
+          0
+        )}`;
         batchInputs.unshift({
           group_id: params.groupId,
           category_id: null,
-          type: params.openingBalance > 0 ? 'income' : 'expense',
-          amount: Math.round(Math.abs(params.openingBalance) * 100) / 100,
+          type: openingType,
+          amount: openingAmt,
           description: `Saldo Inicial (${params.bankName})`,
           transaction_date: openingDate,
           reconciled: true,
@@ -1183,13 +1193,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           bank_statement_id: statement.id,
           bank_account_id: resolvedAccountId,
           bank_name: params.bankName,
-          external_id: `opening_${statement.id}`,
+          external_id: openingExtId,
         });
       }
 
-      if (batchInputs.length > 0) {
-        await service.createTransactionsBatch(user.id, batchInputs);
-      }
+      const inserted =
+        batchInputs.length > 0 ? await service.createTransactionsBatch(user.id, batchInputs) : [];
+      const skippedDuplicates = batchInputs.length - inserted.length;
 
       if (params.matchedUpdates.length > 0) {
         await service.markTransactionsReconciled(
@@ -1231,12 +1241,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       const monthText = movedMonth ? ` em ${formatMonthYear(targetYear, targetMonth)}` : '';
-      showToast(
-        `Conciliação concluída${monthText}: ${batchInputs.length} importados e ${params.matchedUpdates.length} conciliados!`
-      );
+      if (inserted.length === 0 && params.matchedUpdates.length === 0) {
+        showToast(
+          `Este extrato já foi importado — ${skippedDuplicates} lançamentos repetidos foram desconsiderados.`,
+          'info'
+        );
+      } else if (skippedDuplicates > 0) {
+        showToast(
+          `Conciliação concluída${monthText}: ${inserted.length} importados, ${params.matchedUpdates.length} conciliados e ${skippedDuplicates} repetidos desconsiderados!`
+        );
+      } else {
+        showToast(
+          `Conciliação concluída${monthText}: ${inserted.length} importados e ${params.matchedUpdates.length} conciliados!`
+        );
+      }
 
       return {
-        importedCount: batchInputs.length,
+        importedCount: inserted.length,
         reconciledCount: params.matchedUpdates.length,
       };
     },

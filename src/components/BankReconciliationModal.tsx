@@ -83,6 +83,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [autoMatchedAccountId, setAutoMatchedAccountId] = useState<string | null>(null);
   const [autoCreateAccount, setAutoCreateAccount] = useState(true);
+  const [detectedBankName, setDetectedBankName] = useState('');
   const [detectedAccountNumber, setDetectedAccountNumber] = useState('');
   const [detectedAccountType, setDetectedAccountType] = useState<BankAccountType>('checking');
   const [includeOpeningBalance, setIncludeOpeningBalance] = useState(false);
@@ -130,6 +131,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     setSelectedAccountId('');
     setAutoMatchedAccountId(null);
     setAutoCreateAccount(true);
+    setDetectedBankName('');
     setIncludeOpeningBalance(false);
     setErrorMsg(null);
     setActiveReviewTab('new');
@@ -161,14 +163,18 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
         mode,
       });
 
-      // Fetch existing transactions in period +/- 4 days for cross-month boundary matching
-      const rawStart = statement.periodStart ?? statement.entries[0]?.transaction_date ?? '2026-01-01';
-      const rawEnd =
-        statement.periodEnd ??
-        statement.entries[statement.entries.length - 1]?.transaction_date ??
-        rawStart;
-      const startPad = shiftIsoDays(rawStart, -4);
-      const endPad = shiftIsoDays(rawEnd, 4);
+      // Compute true min/max across all entries (handles reverse-ordered statements)
+      let minDate = statement.periodStart ?? '';
+      let maxDate = statement.periodEnd ?? '';
+      for (const entry of statement.entries) {
+        const d = entry.transaction_date.slice(0, 10);
+        if (!minDate || d < minDate) minDate = d;
+        if (!maxDate || d > maxDate) maxDate = d;
+      }
+      if (!minDate) minDate = '2026-01-01';
+      if (!maxDate) maxDate = minDate;
+      const startPad = shiftIsoDays(minDate, -4);
+      const endPad = shiftIsoDays(maxDate, 4);
 
       const existing = await getTransactionsByDateRange(targetGroupId, startPad, endPad);
       const { rows: reconciledRows, unmatchedExisting: unmatched } = reconcileStatementEntries(
@@ -181,6 +187,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
       setParsed(statement);
       setRows(reconciledRows);
       setUnmatchedExisting(unmatched);
+      setDetectedBankName(matchedAcc?.bank_name || statement.bankName);
       setDetectedAccountType(statement.accountType);
       setDetectedAccountNumber(statement.accountNumber);
       setSelectedAccountId(matchedAcc?.id ?? '');
@@ -279,10 +286,11 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
 
     setApplying(true);
     setErrorMsg(null);
+    const resolvedBankName = detectedBankName.trim() || parsed.bankName;
     try {
       await applyBankReconciliation({
         groupId: targetGroupId,
-        bankName: parsed.bankName,
+        bankName: resolvedBankName,
         accountType: detectedAccountType,
         accountNumber: detectedAccountNumber,
         branch: parsed.branch,
@@ -315,6 +323,13 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
   const matchedRows = rows.filter((r) => r.status === 'matched');
   const duplicateRows = rows.filter((r) => r.status === 'duplicate');
   const allNewSelected = newRows.length > 0 && newRows.every((r) => r.selected);
+  const resolvedBankName = parsed ? detectedBankName.trim() || parsed.bankName : '';
+  const allDuplicatesOnly =
+    Boolean(parsed) &&
+    newRows.length === 0 &&
+    matchedRows.length === 0 &&
+    duplicateRows.length > 0 &&
+    !(includeOpeningBalance && parsed?.openingBalance);
 
   // Suggest month 10 hint when needed
   const prevMonth = shiftMonthPeriod({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 }, -2);
@@ -331,7 +346,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
             </span>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900 truncate">
-                {parsed ? `Conciliação — ${parsed.bankName}` : 'Importar Extrato e Fatura'}
+                {parsed ? `Conciliação — ${resolvedBankName}` : 'Importar Extrato e Fatura'}
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
                 {parsed
@@ -509,7 +524,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
               <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <BankLogoBadge bankName={parsed.bankName} />
+                    <BankLogoBadge bankName={resolvedBankName} />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
                         {autoMatchedAccountId ? (
@@ -529,7 +544,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                         )}
                       </p>
                       <p className="text-[11px] text-sky-900/80 mt-0.5">
-                        {parsed.bankName}
+                        {resolvedBankName}
                         {parsed.branch ? ` • Ag ${parsed.branch}` : ''}
                         {detectedAccountNumber
                           ? ` • ${detectedAccountType === 'credit_card' ? 'Cartão final' : 'Conta'} ${detectedAccountNumber}`
@@ -563,11 +578,51 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-sky-900/70 mb-1">
+                      Nome do banco (editável)
+                    </label>
+                    <input
+                      type="text"
+                      value={detectedBankName}
+                      onChange={(e) => setDetectedBankName(e.target.value)}
+                      placeholder="Ex.: Inter, Nubank, Itaú, C6 Bank"
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-sky-900/70 mb-1">
+                      {detectedAccountType === 'credit_card'
+                        ? '4 últimos dígitos do cartão'
+                        : 'Nº da conta bancária'}
+                    </label>
+                    <input
+                      type="text"
+                      value={detectedAccountNumber}
+                      onChange={(e) => setDetectedAccountNumber(e.target.value)}
+                      placeholder={
+                        detectedAccountType === 'credit_card'
+                          ? '4 últimos dígitos do cartão'
+                          : 'Nº da conta bancária'
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs text-slate-700"
+                    />
+                  </div>
+                </div>
+
+                <div>
                   <select
                     value={selectedAccountId}
-                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedAccountId(id);
+                      const chosen = availableAccounts.find((a) => a.id === id);
+                      if (chosen) {
+                        setDetectedBankName(chosen.bank_name);
+                      }
+                    }}
                     aria-label="Selecionar conta ou cartão"
-                    className="px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs font-semibold text-slate-700"
+                    className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs font-semibold text-slate-700"
                   >
                     <option value="">
                       {autoCreateAccount
@@ -583,18 +638,6 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                       </option>
                     ))}
                   </select>
-
-                  <input
-                    type="text"
-                    value={detectedAccountNumber}
-                    onChange={(e) => setDetectedAccountNumber(e.target.value)}
-                    placeholder={
-                      detectedAccountType === 'credit_card'
-                        ? '4 últimos dígitos do cartão'
-                        : 'Nº da conta bancária'
-                    }
-                    className="px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs text-slate-700"
-                  />
                 </div>
 
                 {!selectedAccountId && (
@@ -614,6 +657,16 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                 <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-900 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>{parsed.warning}</span>
+                </div>
+              )}
+
+              {newRows.length === 0 && matchedRows.length === 0 && duplicateRows.length > 0 && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-xs font-medium text-emerald-900 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>
+                    Este extrato já foi importado anteriormente! Todos os{' '}
+                    <strong>{duplicateRows.length}</strong> lançamentos repetidos foram desconsiderados automaticamente.
+                  </span>
                 </div>
               )}
 
@@ -972,19 +1025,30 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
               </div>
             )}
             {parsed && summary && (
-              <button
-                type="button"
-                disabled={applying}
-                onClick={handleConfirmReconciliation}
-                className="w-full py-3.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-sky-600/20"
-              >
-                <FileText className="w-4 h-4" />
-                <span>
-                  {applying
-                    ? 'Gravando conciliação no banco...'
-                    : `Aplicar Conciliação (${summary.selectedNewCount + (includeOpeningBalance && parsed.openingBalance ? 1 : 0)} novos • ${summary.selectedMatchedCount} conciliados)`}
-                </span>
-              </button>
+              allDuplicatesOnly ? (
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <span>Fechar ({duplicateRows.length} repetidos desconsiderados)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={handleConfirmReconciliation}
+                  className="w-full py-3.5 rounded-2xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all shadow-md shadow-sky-600/20"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>
+                    {applying
+                      ? 'Gravando conciliação no banco...'
+                      : `Aplicar Conciliação (${summary.selectedNewCount + (includeOpeningBalance && parsed.openingBalance ? 1 : 0)} novos • ${summary.selectedMatchedCount} conciliados${duplicateRows.length > 0 ? ` • ${duplicateRows.length} repetidos ignorados` : ''})`}
+                  </span>
+                </button>
+              )
             )}
           </div>
         )}

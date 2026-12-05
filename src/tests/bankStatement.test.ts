@@ -307,4 +307,108 @@ Data Lançamento;Data Contábil;Título;Descrição;Entrada(R$);Saída(R$);Saldo
     const uniqueIds = new Set(parsed.entries.map((e) => e.external_id));
     expect(uniqueIds.size).toBe(3);
   });
+
+  it('disregards all repeated rows when re-importing the same statement (including identical entries on the same day)', () => {
+    const csv = `Data;Histórico;Valor
+10/11/2026;Pix enviado;-50,00
+10/11/2026;Pix enviado;-50,00
+11/11/2026;Pix recebido;500,00`;
+
+    const firstPass = parseCsvStatement(csv, 'Inter', CATEGORIES, 'extrato.csv');
+    const existing: TransactionWithRelations[] = firstPass.entries.map((e, i) => ({
+      id: `tx-${i}`,
+      user_id: 'u1',
+      group_id: null,
+      category_id: e.category_id,
+      type: e.type,
+      amount: e.amount,
+      description: e.description,
+      transaction_date: e.transaction_date,
+      reconciled: true,
+      external_id: e.external_id,
+      created_at: '2026-11-12T10:00:00Z',
+    }));
+
+    const secondPass = parseCsvStatement(csv, 'Inter', CATEGORIES, 'extrato.csv');
+    const { rows } = reconcileStatementEntries(secondPass, existing);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.status === 'duplicate' && !r.selected)).toBe(true);
+  });
+
+  it('disregards overlapping already-reconciled rows even with a different bank name / external_id', () => {
+    const csvInter = `Data;Histórico;Valor
+10/11/2026;Compra no débito;-48,29
+15/11/2026;Pix recebido;300,00`;
+
+    const importedFirst = parseCsvStatement(csvInter, 'Banco', CATEGORIES, 'extrato1.csv');
+    const existing: TransactionWithRelations[] = [
+      {
+        id: 'tx-old-1',
+        user_id: 'u1',
+        group_id: null,
+        category_id: 'c-other',
+        type: 'expense',
+        amount: 48.29,
+        description: 'Compra no débito',
+        transaction_date: '2026-11-10',
+        reconciled: true,
+        external_id: importedFirst.entries[0].external_id,
+        created_at: '2026-11-12T10:00:00Z',
+      },
+    ];
+
+    const reimportedWithNewBankName = parseCsvStatement(csvInter, 'Inter', CATEGORIES, 'extrato2.csv');
+    expect(reimportedWithNewBankName.entries[0].external_id).not.toBe(
+      importedFirst.entries[0].external_id
+    );
+
+    const { rows } = reconcileStatementEntries(reimportedWithNewBankName, existing);
+    expect(rows[0].status).toBe('duplicate');
+    expect(rows[0].selected).toBe(false);
+    expect(rows[1].status).toBe('new');
+    expect(rows[1].selected).toBe(true);
+  });
+
+  it('preserves multiplicity: 2 existing identical rows + 3 identical rows in new statement yields 2 duplicate and 1 new', () => {
+    const csvThreeSame = `Data;Histórico;Valor
+20/11/2026;Cafe Expresso;-8,50
+20/11/2026;Cafe Expresso;-8,50
+20/11/2026;Cafe Expresso;-8,50`;
+
+    const parsed = parseCsvStatement(csvThreeSame, 'Itaú', CATEGORIES, 'extrato3.csv');
+    const existingTwo: TransactionWithRelations[] = [
+      {
+        id: 'tx-m1',
+        user_id: 'u1',
+        group_id: null,
+        category_id: 'c-food',
+        type: 'expense',
+        amount: 8.5,
+        description: 'Cafe Expresso',
+        transaction_date: '2026-11-20',
+        reconciled: true,
+        external_id: null,
+        created_at: '2026-11-21T10:00:00Z',
+      },
+      {
+        id: 'tx-m2',
+        user_id: 'u1',
+        group_id: null,
+        category_id: 'c-food',
+        type: 'expense',
+        amount: 8.5,
+        description: 'Cafe Expresso',
+        transaction_date: '2026-11-20',
+        reconciled: true,
+        external_id: null,
+        created_at: '2026-11-21T10:01:00Z',
+      },
+    ];
+
+    const { rows } = reconcileStatementEntries(parsed, existingTwo);
+    const dupCount = rows.filter((r) => r.status === 'duplicate' && !r.selected).length;
+    const newCount = rows.filter((r) => r.status === 'new' && r.selected).length;
+    expect(dupCount).toBe(2);
+    expect(newCount).toBe(1);
+  });
 });
