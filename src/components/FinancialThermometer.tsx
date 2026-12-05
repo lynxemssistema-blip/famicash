@@ -19,6 +19,7 @@ import { formatCurrency, parseCurrencyInput } from '../lib/format';
 export function FinancialThermometer() {
   const {
     workspace,
+    isSharedGroup,
     profile,
     transactions,
     user,
@@ -34,8 +35,9 @@ export function FinancialThermometer() {
   const [budgetInput, setBudgetInput] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
 
-  const isGroup = workspace.type === 'group';
-  const currentLimit = isGroup
+  const isGroup = isSharedGroup;
+  const isSpaceGroupRecord = workspace.type === 'group';
+  const currentLimit = isSpaceGroupRecord
     ? workspace.group.monthly_budget_limit
     : profile?.monthly_budget_limit ?? 0;
 
@@ -44,7 +46,7 @@ export function FinancialThermometer() {
   const summary = calculateMonthlySummary(transactions, currentLimit);
 
   // If member has can_view_group_balance === false in a group, show restricted privacy card
-  if (isGroup && !canViewGroupBalance) {
+  if (isGroup && workspace.type === 'group' && !canViewGroupBalance) {
     const ownTx = transactions.filter((t) => t.user_id === user?.id);
     const ownSummary = calculateMonthlySummary(ownTx, 0);
 
@@ -124,7 +126,7 @@ export function FinancialThermometer() {
     const parsed = parseCurrencyInput(budgetInput);
     setSavingBudget(true);
     try {
-      if (isGroup) {
+      if (workspace.type === 'group') {
         await updateGroupBudget(workspace.group.id, parsed);
       } else {
         await updateProfile({ monthly_budget_limit: parsed });
@@ -152,7 +154,11 @@ export function FinancialThermometer() {
       >
         <div className="min-w-0">
           <p className="text-xs font-medium text-emerald-200/80">
-            {isGroup ? 'Saldo Disponível da Família' : 'Saldo Disponível (Individual)'}
+            {isGroup
+              ? 'Saldo Disponível da Família'
+              : workspace.type === 'group'
+              ? `Saldo Disponível — ${workspace.group.name}`
+              : 'Saldo Disponível (Individual)'}
           </p>
           <p
             className={`font-extrabold tracking-tight tabular-nums font-display transition-all ${

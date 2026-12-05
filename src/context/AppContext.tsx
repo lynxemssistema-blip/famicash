@@ -69,6 +69,7 @@ interface ToastMessage {
 const MODE_STORAGE_KEY = 'famicash_app_mode';
 const WORKSPACE_STORAGE_KEY = 'famicash_active_workspace';
 const PENDING_INVITE_KEY = 'famicash_pending_invite';
+const SPACE_CHOSEN_KEY = 'famicash_space_chosen_user';
 
 interface AppContextValue {
   mode: AppMode;
@@ -77,7 +78,13 @@ interface AppContextValue {
   user: AuthUser | null;
   profile: Profile | null;
   groups: UserGroupMembership[];
+  personalAccounts: UserGroupMembership[];
+  sharedGroups: UserGroupMembership[];
   workspace: Workspace;
+  isSharedGroup: boolean;
+  isPrivateAccount: boolean;
+  activeSpaceName: string;
+  needsWorkspaceSelection: boolean;
   activeTab: NavTab;
   period: MonthPeriod;
   members: FamilyMemberWithProfile[];
@@ -102,6 +109,8 @@ interface AppContextValue {
   setActiveTab: (tab: NavTab) => void;
   setWorkspaceToPersonal: () => void;
   setWorkspaceToGroup: (groupId: string) => void;
+  confirmWorkspaceSelection: (target: { type: 'personal' } | { type: 'group'; groupId: string }) => void;
+  openWorkspaceSelection: () => void;
   changeMonth: (delta: number) => void;
   clearToast: () => void;
   showToast: (text: string, type?: ToastMessage['type']) => void;
@@ -126,6 +135,7 @@ interface AppContextValue {
   updateProfile: (
     updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
   ) => Promise<void>;
+  createPersonalAccount: (name: string, monthlyBudgetLimit: number) => Promise<void>;
   createGroup: (name: string, monthlyBudgetLimit: number) => Promise<void>;
   joinGroup: (inviteCode: string) => Promise<void>;
   updateGroupBudget: (groupId: string, monthlyBudgetLimit: number) => Promise<void>;
@@ -228,8 +238,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
+  const [needsWorkspaceSelection, setNeedsWorkspaceSelection] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const lastLoadedUserIdRef = useRef<string | null>(null);
+  const workspaceFetchSeqRef = useRef(0);
 
   const service: DataService = useMemo(
     () => (mode === 'supabase' && isSupabaseConfigured ? supabaseService : demoService),
@@ -255,6 +267,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { type: 'group', group: found.group, membership: found.membership };
   }, [selectedGroupId, groups]);
 
+  const personalAccounts = useMemo(
+    () => groups.filter((g) => g.group.space_kind === 'personal'),
+    [groups]
+  );
+
+  const sharedGroups = useMemo(
+    () => groups.filter((g) => (g.group.space_kind ?? 'group') === 'group'),
+    [groups]
+  );
+
+  const isSharedGroup =
+    workspace.type === 'group' && (workspace.group.space_kind ?? 'group') === 'group';
+  const isPrivateAccount = !isSharedGroup;
+  const activeSpaceName =
+    workspace.type === 'personal' ? 'Minha Conta (Principal)' : workspace.group.name;
+
   const hiddenCategoryIds = useMemo(
     () =>
       workspace.type === 'group'
@@ -276,18 +304,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isSuperAdmin || (workspace.type === 'group' && workspace.membership.role === 'admin');
   const canViewGroupBalance =
     isSuperAdmin ||
-    workspace.type === 'personal' ||
-    workspace.membership.role === 'admin' ||
-    workspace.membership.can_view_group_balance;
+    isPrivateAccount ||
+    (workspace.type === 'group' &&
+      (workspace.membership.role === 'admin' || workspace.membership.can_view_group_balance));
 
-  const setWorkspaceToPersonal = useCallback(() => {
-    setSelectedGroupId(null);
-    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  const clearWorkspaceScopedData = useCallback(() => {
+    setMembers([]);
+    setRawCategories([]);
+    setTransactions([]);
+    setGoals([]);
+    setBankAccounts([]);
+    setBankStatements([]);
+    setScheduledItems([]);
   }, []);
 
-  const setWorkspaceToGroup = useCallback((groupId: string) => {
-    setSelectedGroupId(groupId);
-    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, groupId);
+  const setWorkspaceToPersonal = useCallback(() => {
+    clearWorkspaceScopedData();
+    setSelectedGroupId(null);
+    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  }, [clearWorkspaceScopedData]);
+
+  const setWorkspaceToGroup = useCallback(
+    (groupId: string) => {
+      clearWorkspaceScopedData();
+      setSelectedGroupId(groupId);
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, groupId);
+    },
+    [clearWorkspaceScopedData]
+  );
+
+  const confirmWorkspaceSelection = useCallback(
+    (target: { type: 'personal' } | { type: 'group'; groupId: string }) => {
+      if (target.type === 'personal') {
+        setWorkspaceToPersonal();
+      } else {
+        setWorkspaceToGroup(target.groupId);
+      }
+      if (user) {
+        window.sessionStorage.setItem(SPACE_CHOSEN_KEY, user.id);
+      }
+      setNeedsWorkspaceSelection(false);
+    },
+    [user, setWorkspaceToPersonal, setWorkspaceToGroup]
+  );
+
+  const openWorkspaceSelection = useCallback(() => {
+    window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
+    setNeedsWorkspaceSelection(true);
   }, []);
 
   const clearPendingInvite = useCallback(() => {
@@ -301,15 +364,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!authUser) {
         setProfile(null);
         setGroups([]);
-        setMembers([]);
-        setRawCategories([]);
-        setTransactions([]);
-        setGoals([]);
-        setBankAccounts([]);
-        setBankStatements([]);
-        setScheduledItems([]);
+        clearWorkspaceScopedData();
         setAllProfiles([]);
         setAuditLogs([]);
+        setNeedsWorkspaceSelection(false);
         service.clearReceiptUrlCache?.();
         return;
       }
@@ -325,8 +383,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setProfile(loadedProfile);
       setGroups(loadedGroups);
       setAllProfiles(loadedAllProfiles);
+
+      const chosenForUser = window.sessionStorage.getItem(SPACE_CHOSEN_KEY);
+      if (chosenForUser !== authUser.id) {
+        setNeedsWorkspaceSelection(true);
+      }
     },
-    [service]
+    [service, clearWorkspaceScopedData]
   );
 
   const refreshAuditLogs = useCallback(async () => {
@@ -341,6 +404,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshWorkspaceData = useCallback(async () => {
     if (!user) return;
+    const seq = ++workspaceFetchSeqRef.current;
     setIsLoadingData(true);
     try {
       const groupId = workspace.type === 'group' ? workspace.group.id : null;
@@ -356,11 +420,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         service.getCategories(user.id, groupId),
         service.getTransactions(user.id, groupId, period),
         service.getGoals(user.id, groupId),
-        groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
+        isSharedGroup && groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
         service.getBankAccounts(user.id, groupId),
         service.getBankStatements(user.id, groupId),
         service.getScheduledItems(user.id, groupId),
       ]);
+      if (seq !== workspaceFetchSeqRef.current) return;
       setRawCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setGoals(loadedGoals);
@@ -369,12 +434,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBankStatements(loadedStatements);
       setScheduledItems(loadedScheduled);
     } catch (err) {
+      if (seq !== workspaceFetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
       showToast(msg, 'error');
     } finally {
-      setIsLoadingData(false);
+      if (seq === workspaceFetchSeqRef.current) {
+        setIsLoadingData(false);
+      }
     }
-  }, [user, workspace, period, service, showToast]);
+  }, [user, workspace, isSharedGroup, period, service, showToast]);
 
   // Initialize auth listener
   useEffect(() => {
@@ -437,14 +505,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .then(async (groupId) => {
         const updatedGroups = await service.getUserGroups(user.id);
         setGroups(updatedGroups);
-        setWorkspaceToGroup(groupId);
+        confirmWorkspaceSelection({ type: 'group', groupId });
         showToast(`Você entrou no grupo com o código ${code}!`, 'success');
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : 'Não foi possível entrar no grupo convidado.';
         showToast(msg, 'error');
       });
-  }, [user, pendingInviteCode, clearPendingInvite, service, setWorkspaceToGroup, showToast]);
+  }, [user, pendingInviteCode, clearPendingInvite, service, confirmWorkspaceSelection, showToast]);
 
   const changeMonth = useCallback((delta: number) => {
     setPeriod((prev) => shiftMonthPeriod(prev, delta));
@@ -452,6 +520,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const enterDemoMode = useCallback(async () => {
     window.localStorage.setItem(MODE_STORAGE_KEY, 'demo');
+    window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
     setMode('demo');
     const demoUser = await demoService.signInWithPassword('lucas@familia.demo', '');
     setUser(demoUser);
@@ -461,7 +530,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]);
     setProfile(loadedProfile);
     setGroups(loadedGroups);
-    showToast('Modo Demonstração ativado! Explore contas individuais e familiares.', 'info');
+    setNeedsWorkspaceSelection(true);
+    showToast('Modo Demonstração ativado! Escolha qual conta ou grupo deseja abrir.', 'info');
   }, [showToast]);
 
   const exitToAuth = useCallback(async () => {
@@ -480,26 +550,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     await service.signOut();
     window.localStorage.removeItem(MODE_STORAGE_KEY);
+    window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
     if (isSupabaseConfigured) {
       setMode('supabase');
     }
     lastLoadedUserIdRef.current = null;
+    setNeedsWorkspaceSelection(false);
     setUser(null);
     setProfile(null);
     setGroups([]);
-    setMembers([]);
-    setRawCategories([]);
-    setTransactions([]);
-    setGoals([]);
-    setBankAccounts([]);
-    setBankStatements([]);
-    setScheduledItems([]);
+    clearWorkspaceScopedData();
     setAllProfiles([]);
     setAuditLogs([]);
     service.clearReceiptUrlCache?.();
     setWorkspaceToPersonal();
     setActiveTab('home');
-  }, [user, profile, service, setWorkspaceToPersonal]);
+  }, [user, profile, service, setWorkspaceToPersonal, clearWorkspaceScopedData]);
 
   const signInWithPassword = useCallback(
     async (email: string, password: string) => {
@@ -507,6 +573,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
         setMode('supabase');
       }
+      window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
       const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
       const logged = await activeSvc.signInWithPassword(email, password);
       await activeSvc
@@ -519,6 +586,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: 'Entrou na conta com e-mail e senha',
         })
         .catch(() => undefined);
+      setNeedsWorkspaceSelection(true);
       setUser(logged);
     },
     []
@@ -529,6 +597,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
       setMode('supabase');
     }
+    window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
     const res = await activeSvc.signUp(email, password, fullName);
     if (res.user && !res.needsEmailConfirmation) {
@@ -543,6 +612,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: 'Cadastrou nova conta no FamiCash',
         })
         .catch(() => undefined);
+      setNeedsWorkspaceSelection(true);
       setUser(res.user);
       if (isSupabaseConfigured) {
         syncCustomerToAsaas({ fullName }).catch(() => undefined);
@@ -647,18 +717,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user, service, showToast]
   );
 
-  const createGroup = useCallback(
+  const createPersonalAccount = useCallback(
     async (name: string, monthlyBudgetLimit: number) => {
       if (!user) return;
-      const created = await service.createGroup(user.id, name, monthlyBudgetLimit);
+      const created = await service.createGroup(user.id, name, monthlyBudgetLimit, 'personal');
       const updatedGroups = isSuperAdmin
         ? await service.getAllGroupsForSuperAdmin(user.id)
         : await service.getUserGroups(user.id);
       setGroups(updatedGroups);
-      setWorkspaceToGroup(created.group.id);
+      confirmWorkspaceSelection({ type: 'group', groupId: created.group.id });
+      showToast(`Conta individual "${created.group.name}" criada com dados 100% separados!`);
+    },
+    [user, service, isSuperAdmin, confirmWorkspaceSelection, showToast]
+  );
+
+  const createGroup = useCallback(
+    async (name: string, monthlyBudgetLimit: number) => {
+      if (!user) return;
+      const created = await service.createGroup(user.id, name, monthlyBudgetLimit, 'group');
+      const updatedGroups = isSuperAdmin
+        ? await service.getAllGroupsForSuperAdmin(user.id)
+        : await service.getUserGroups(user.id);
+      setGroups(updatedGroups);
+      confirmWorkspaceSelection({ type: 'group', groupId: created.group.id });
       showToast(`Grupo "${created.group.name}" criado! Código: ${created.group.invite_code}`);
     },
-    [user, service, isSuperAdmin, setWorkspaceToGroup, showToast]
+    [user, service, isSuperAdmin, confirmWorkspaceSelection, showToast]
   );
 
   const joinGroup = useCallback(
@@ -669,10 +753,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? await service.getAllGroupsForSuperAdmin(user.id)
         : await service.getUserGroups(user.id);
       setGroups(updatedGroups);
-      setWorkspaceToGroup(groupId);
+      confirmWorkspaceSelection({ type: 'group', groupId });
       showToast('Você entrou no grupo familiar!');
     },
-    [user, service, isSuperAdmin, setWorkspaceToGroup, showToast]
+    [user, service, isSuperAdmin, confirmWorkspaceSelection, showToast]
   );
 
   const updateGroupBudget = useCallback(
@@ -1323,7 +1407,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     user,
     profile,
     groups,
+    personalAccounts,
+    sharedGroups,
     workspace,
+    isSharedGroup,
+    isPrivateAccount,
+    activeSpaceName,
+    needsWorkspaceSelection,
     activeTab,
     period,
     members,
@@ -1347,6 +1437,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setActiveTab,
     setWorkspaceToPersonal,
     setWorkspaceToGroup,
+    confirmWorkspaceSelection,
+    openWorkspaceSelection,
     changeMonth,
     clearToast,
     showToast,
@@ -1365,6 +1457,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshProfile,
     setUserPlanBySuperAdmin,
     updateProfile,
+    createPersonalAccount,
     createGroup,
     joinGroup,
     updateGroupBudget,

@@ -19,7 +19,7 @@ export function LedgerView({
   onOpenReconciliation,
   onOpenReports,
 }: LedgerViewProps) {
-  const { workspace, transactions, categories, members, bankAccounts, canViewGroupBalance } =
+  const { isSharedGroup, transactions, categories, members, bankAccounts, canViewGroupBalance } =
     useApp();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income'>('all');
@@ -28,7 +28,7 @@ export function LedgerView({
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
 
-  const isGroup = workspace.type === 'group';
+  const isGroup = isSharedGroup;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

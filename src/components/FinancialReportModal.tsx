@@ -50,6 +50,7 @@ export function FinancialReportModal({
 }: FinancialReportModalProps) {
   const {
     workspace,
+    isSharedGroup,
     period,
     categories,
     members,
@@ -60,9 +61,10 @@ export function FinancialReportModal({
     showToast,
   } = useApp();
 
-  const isGroup = workspace.type === 'group';
-  const groupId = isGroup ? workspace.group.id : null;
-  const workspaceName = isGroup ? workspace.group.name : 'Minha Conta (Privado)';
+  const isGroup = isSharedGroup;
+  const groupId = workspace.type === 'group' ? workspace.group.id : null;
+  const workspaceName =
+    workspace.type === 'group' ? workspace.group.name : 'Minha Conta (Principal)';
 
   const [preset, setPreset] = useState<ReportPreset>('current_month');
   const [customStart, setCustomStart] = useState(() =>

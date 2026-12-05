@@ -21,6 +21,7 @@ import type {
   Profile,
   ScheduledItem,
   ScheduledItemInput,
+  SpaceKind,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -827,7 +828,12 @@ export const demoService: DataService = {
       .filter((item): item is UserGroupMembership => item !== null);
   },
 
-  async createGroup(userId: string, name: string, monthlyBudgetLimit: number): Promise<UserGroupMembership> {
+  async createGroup(
+    userId: string,
+    name: string,
+    monthlyBudgetLimit: number,
+    spaceKind: SpaceKind = 'group'
+  ): Promise<UserGroupMembership> {
     const store = loadStore();
     const existingCodes = new Set(store.groups.map((g) => g.invite_code));
     const group: FamilyGroup = {
@@ -836,6 +842,7 @@ export const demoService: DataService = {
       invite_code: generateCode(existingCodes),
       owner_id: userId,
       monthly_budget_limit: monthlyBudgetLimit,
+      space_kind: spaceKind,
       created_at: new Date().toISOString(),
     };
     const membership: FamilyMember = {
@@ -851,10 +858,13 @@ export const demoService: DataService = {
     appendDemoAudit(store, {
       userId,
       groupId: group.id,
-      action: 'group_created',
+      action: spaceKind === 'personal' ? 'personal_account_created' : 'group_created',
       entityType: 'family_groups',
       entityId: group.id,
-      summary: `Criou o grupo familiar "${group.name}"`,
+      summary:
+        spaceKind === 'personal'
+          ? `Criou a conta individual "${group.name}"`
+          : `Criou o grupo familiar "${group.name}"`,
     });
     saveStore(store);
     return { group: { ...group }, membership: { ...membership } };
@@ -863,7 +873,9 @@ export const demoService: DataService = {
   async joinGroupByCode(userId: string, inviteCode: string): Promise<string> {
     const store = loadStore();
     const clean = inviteCode.trim().toUpperCase();
-    const group = store.groups.find((g) => g.invite_code.toUpperCase() === clean);
+    const group = store.groups.find(
+      (g) => (g.space_kind ?? 'group') === 'group' && g.invite_code.toUpperCase() === clean
+    );
     if (!group) {
       throw new Error('Código de convite inválido ou grupo não encontrado.');
     }

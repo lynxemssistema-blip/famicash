@@ -80,16 +80,20 @@ begin
 end;
 $$;
 
--- 1.3. Grupos Familiares
+-- 1.3. Grupos Familiares e Contas Individuais Extras
 create table if not exists public.family_groups (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   invite_code text unique not null default public.generate_invite_code(),
   owner_id uuid not null references public.profiles(id) on delete cascade,
   monthly_budget_limit numeric(10,2) not null default 0 check (monthly_budget_limit >= 0),
+  space_kind text not null default 'group' check (space_kind in ('group', 'personal')),
   hidden_category_ids text[] not null default '{}',
   created_at timestamptz not null default now()
 );
+
+alter table public.family_groups
+  add column if not exists space_kind text not null default 'group' check (space_kind in ('group', 'personal'));
 
 alter table public.family_groups
   add column if not exists hidden_category_ids text[] not null default '{}';
@@ -261,6 +265,7 @@ create table if not exists public.audit_logs (
 create index if not exists idx_family_members_user_id on public.family_members(user_id);
 create index if not exists idx_family_members_group_id on public.family_members(group_id);
 create index if not exists idx_family_groups_owner_id on public.family_groups(owner_id);
+create index if not exists idx_family_groups_owner_kind on public.family_groups(owner_id, space_kind);
 create index if not exists idx_categories_group_id on public.categories(group_id);
 create index if not exists idx_categories_user_id on public.categories(user_id);
 create index if not exists idx_transactions_user_group_date on public.transactions(user_id, group_id, transaction_date desc);
@@ -1125,6 +1130,7 @@ begin
   select id into v_group_id
   from public.family_groups
   where upper(invite_code) = v_clean_code
+    and space_kind = 'group'
   limit 1;
 
   if v_group_id is null then
@@ -1201,8 +1207,8 @@ create policy "family_groups_select" on public.family_groups
   for select to authenticated
   using (
     owner_id = (select auth.uid())
-    or public.is_group_member(id)
     or public.is_super_admin()
+    or (space_kind = 'group' and public.is_group_member(id))
   );
 
 drop policy if exists "family_groups_insert" on public.family_groups;
@@ -1234,7 +1240,15 @@ create policy "family_members_select" on public.family_members
 drop policy if exists "family_members_insert_admin" on public.family_members;
 create policy "family_members_insert_admin" on public.family_members
   for insert to authenticated
-  with check (public.is_group_admin(group_id) or public.is_super_admin());
+  with check (
+    exists (
+      select 1
+      from public.family_groups fg
+      where fg.id = group_id
+        and fg.space_kind = 'group'
+    )
+    and (public.is_group_admin(group_id) or public.is_super_admin())
+  );
 
 drop policy if exists "family_members_update_admin" on public.family_members;
 create policy "family_members_update_admin" on public.family_members

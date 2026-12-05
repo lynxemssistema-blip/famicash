@@ -42,6 +42,8 @@ export function QuickTransactionModal({
     workspace,
     period,
     groups,
+    personalAccounts,
+    sharedGroups,
     categories,
     bankAccounts,
     user,
@@ -120,7 +122,7 @@ export function QuickTransactionModal({
       const firstGroupId =
         workspace.type === 'group' ? workspace.group.id : groups[0]?.group.id ?? '';
       setSelectedGroupId(firstGroupId);
-      setShareGroupId(firstGroupId);
+      setShareGroupId(sharedGroups[0]?.group.id ?? '');
       setAlsoShare(false);
       setType('expense');
       setAmountRaw('');
@@ -691,7 +693,7 @@ export function QuickTransactionModal({
                   }`}
                 >
                   <Users className="w-3.5 h-3.5" />
-                  <span>Família</span>
+                  <span>{personalAccounts.length > 0 ? 'Grupo / Conta Extra' : 'Grupo'}</span>
                 </button>
               </div>
 
@@ -701,7 +703,12 @@ export function QuickTransactionModal({
                   onChange={(e) => setSelectedGroupId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50"
                 >
-                  {groups.map(({ group }) => (
+                  {personalAccounts.map(({ group }) => (
+                    <option key={group.id} value={group.id}>
+                      Conta Privada: {group.name}
+                    </option>
+                  ))}
+                  {sharedGroups.map(({ group }) => (
                     <option key={group.id} value={group.id}>
                       Grupo: {group.name}
                     </option>
@@ -709,11 +716,11 @@ export function QuickTransactionModal({
                 </select>
               )}
 
-              {destination === 'personal' && groups.length > 0 && (
+              {destination === 'personal' && sharedGroups.length > 0 && (
                 <label className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2.5 cursor-pointer">
                   <span className="flex items-center gap-2 text-xs font-medium text-slate-700">
                     <Share2 className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Também refletir no grupo familiar</span>
+                    <span>Também refletir no grupo compartilhado</span>
                   </span>
                   <input
                     type="checkbox"
@@ -724,13 +731,13 @@ export function QuickTransactionModal({
                 </label>
               )}
 
-              {destination === 'personal' && alsoShare && groups.length > 1 && (
+              {destination === 'personal' && alsoShare && sharedGroups.length > 1 && (
                 <select
                   value={shareGroupId}
                   onChange={(e) => setShareGroupId(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
                 >
-                  {groups.map(({ group }) => (
+                  {sharedGroups.map(({ group }) => (
                     <option key={group.id} value={group.id}>
                       Compartilhar em: {group.name}
                     </option>

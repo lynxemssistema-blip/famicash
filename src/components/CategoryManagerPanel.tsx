@@ -7,6 +7,7 @@ import { CATEGORY_ICON_OPTIONS, CategoryIcon } from './CategoryIcon';
 export function CategoryManagerPanel() {
   const {
     workspace,
+    isSharedGroup,
     categories,
     allWorkspaceCategories,
     hiddenCategoryIds,
@@ -18,8 +19,8 @@ export function CategoryManagerPanel() {
     showToast,
   } = useApp();
 
-  const isGroup = workspace.type === 'group';
-  const canManage = !isGroup || isGroupAdmin || isSuperAdmin;
+  const isGroup = isSharedGroup;
+  const canManage = workspace.type === 'personal' || !isGroup || isGroupAdmin || isSuperAdmin;
 
   const [activeType, setActiveType] = useState<TransactionType>('expense');
   const [newName, setNewName] = useState('');
@@ -103,7 +104,7 @@ export function CategoryManagerPanel() {
         >
           {isGroup ? <Users className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
           <span className="truncate max-w-[120px]">
-            {isGroup ? workspace.group.name : 'Minha Conta'}
+            {workspace.type === 'group' ? workspace.group.name : 'Minha Conta'}
           </span>
         </span>
       </div>

@@ -19,6 +19,7 @@ import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
 import { SubscriptionModal } from './components/SubscriptionModal';
 import { Toast } from './components/Toast';
+import { WorkspaceSelectionScreen } from './components/WorkspaceSelectionScreen';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
 import type { ReportFilter } from './lib/reports';
@@ -31,10 +32,14 @@ import type {
 } from './types/database';
 
 function AppShell() {
-  const { user, isInitializing, mustChangePassword, activeTab, isPro } = useApp();
+  const { user, isInitializing, mustChangePassword, needsWorkspaceSelection, activeTab, isPro } =
+    useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
+  const [groupActionInitialMode, setGroupActionInitialMode] = useState<
+    'personal' | 'create' | 'join'
+  >('create');
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionWithRelations | null>(null);
@@ -90,6 +95,17 @@ function AppShell() {
     );
   }
 
+  function openSpaceAction(mode: 'personal' | 'create' | 'join' = 'create') {
+    setGroupActionInitialMode(mode);
+    setGroupActionOpen(true);
+  }
+
+  function openSubscription(plan: BillingPlanKey = 'pro_yearly', reason: string | null = null) {
+    setSubscriptionInitialPlan(plan);
+    setUpgradeReason(reason);
+    setSubscriptionModalOpen(true);
+  }
+
   if (mustChangePassword) {
     return (
       <>
@@ -99,10 +115,28 @@ function AppShell() {
     );
   }
 
-  function openSubscription(plan: BillingPlanKey = 'pro_yearly', reason: string | null = null) {
-    setSubscriptionInitialPlan(plan);
-    setUpgradeReason(reason);
-    setSubscriptionModalOpen(true);
+  if (needsWorkspaceSelection) {
+    return (
+      <>
+        <WorkspaceSelectionScreen onOpenSpaceAction={openSpaceAction} />
+        <GroupActionModal
+          open={groupActionOpen}
+          initialMode={groupActionInitialMode}
+          onClose={() => setGroupActionOpen(false)}
+          onUpgradeRequired={(reason) => openSubscription('pro_yearly', reason)}
+        />
+        <SubscriptionModal
+          open={subscriptionModalOpen}
+          initialPlan={subscriptionInitialPlan}
+          reason={upgradeReason}
+          onClose={() => {
+            setSubscriptionModalOpen(false);
+            setUpgradeReason(null);
+          }}
+        />
+        <Toast />
+      </>
+    );
   }
 
   function requireProThen(reason: string, action: () => void) {
@@ -221,7 +255,7 @@ function AppShell() {
         )}
         {activeTab === 'family' && (
           <FamilyProfileView
-            onOpenGroupAction={() => setGroupActionOpen(true)}
+            onOpenGroupAction={(mode = 'create') => openSpaceAction(mode)}
             onOpenSubscription={(plan) => openSubscription(plan)}
           />
         )}
@@ -232,11 +266,12 @@ function AppShell() {
       <WorkspaceSwitcherModal
         open={switcherOpen}
         onClose={() => setSwitcherOpen(false)}
-        onOpenGroupAction={() => setGroupActionOpen(true)}
+        onOpenGroupAction={(mode = 'create') => openSpaceAction(mode)}
       />
 
       <GroupActionModal
         open={groupActionOpen}
+        initialMode={groupActionInitialMode}
         onClose={() => setGroupActionOpen(false)}
         onUpgradeRequired={(reason) => openSubscription('pro_yearly', reason)}
       />

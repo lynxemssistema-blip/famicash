@@ -13,10 +13,10 @@ interface GoalsViewProps {
 }
 
 export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProps) {
-  const { workspace, goals, isGroupAdmin, removeGoal, showToast } = useApp();
+  const { isSharedGroup, goals, isGroupAdmin, removeGoal, showToast } = useApp();
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const isGroup = workspace.type === 'group';
+  const isGroup = isSharedGroup;
   const canManageGoals = !isGroup || isGroupAdmin;
 
   async function handleDelete(goal: GoalWithContributions) {

@@ -60,13 +60,13 @@ export function PlanningHubView({
   onEditScheduledItem,
   onOpenReconciliation,
 }: PlanningHubViewProps) {
-  const { workspace, bankAccounts, scheduledItems, payScheduledItem, showToast } = useApp();
+  const { isSharedGroup, bankAccounts, scheduledItems, payScheduledItem, showToast } = useApp();
   const [section, setSection] = useState<HubSection>('schedules');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [payingId, setPayingId] = useState<string | null>(null);
 
   const today = getTodayISO();
-  const isGroup = workspace.type === 'group';
+  const isGroup = isSharedGroup;
 
   const kpis = useMemo(() => {
     let monthlyPayable = 0;

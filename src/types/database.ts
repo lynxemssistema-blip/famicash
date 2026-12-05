@@ -8,6 +8,7 @@ export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
 export type PlanTier = 'free' | 'pro';
 export type PlanStatus = 'active' | 'pending' | 'past_due' | 'canceled';
 export type BillingPlanKey = 'pro_monthly' | 'pro_yearly';
+export type SpaceKind = 'group' | 'personal';
 
 export interface Profile {
   id: string;
@@ -46,6 +47,7 @@ export interface FamilyGroup {
   invite_code: string;
   owner_id: string;
   monthly_budget_limit: number;
+  space_kind?: SpaceKind;
   hidden_category_ids?: string[];
   created_at: string;
 }

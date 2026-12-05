@@ -46,7 +46,7 @@ export function DashboardView({
   onContributeGoal,
 }: DashboardViewProps) {
   const {
-    workspace,
+    isSharedGroup,
     transactions,
     scheduledItems,
     isPro,
@@ -59,7 +59,7 @@ export function DashboardView({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [payingId, setPayingId] = useState<string | null>(null);
 
-  const isGroup = workspace.type === 'group';
+  const isGroup = isSharedGroup;
   const recentTransactions = transactions.slice(0, 6);
   const upcomingSchedules = scheduledItems
     .filter((item) => item.status === 'active')

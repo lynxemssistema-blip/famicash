@@ -65,6 +65,8 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     mode,
     workspace,
     groups,
+    personalAccounts,
+    sharedGroups,
     categories,
     bankAccounts,
     bankStatements,
@@ -111,8 +113,9 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
 
   const currentWorkspaceGroupId = workspace.type === 'group' ? workspace.group.id : null;
   const targetGroupId = destination === 'group' ? selectedGroupId || null : null;
-  const targetGroupName =
-    groups.find((g) => g.group.id === targetGroupId)?.group.name ?? 'Grupo Familiar';
+  const targetSpaceEntry = groups.find((g) => g.group.id === targetGroupId)?.group;
+  const targetGroupName = targetSpaceEntry?.name ?? 'Grupo Familiar';
+  const targetIsPrivateSpace = !targetGroupId || targetSpaceEntry?.space_kind === 'personal';
 
   useEffect(() => {
     if (open && !prevOpenRef.current) {
@@ -479,7 +482,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" />
-                    <span>Grupo Familiar</span>
+                    <span>{personalAccounts.length > 0 ? 'Grupo / Conta Extra' : 'Grupo Familiar'}</span>
                   </button>
                 </div>
 
@@ -489,7 +492,12 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                     onChange={(e) => setSelectedGroupId(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50"
                   >
-                    {groups.map(({ group }) => (
+                    {personalAccounts.map(({ group }) => (
+                      <option key={group.id} value={group.id}>
+                        Conta Privada: {group.name}
+                      </option>
+                    ))}
+                    {sharedGroups.map(({ group }) => (
                       <option key={group.id} value={group.id}>
                         Grupo: {group.name}
                       </option>
@@ -759,14 +767,21 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                       </p>
                       <span className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-sky-900">
                         {targetGroupId ? (
-                          <>
-                            <Users className="w-3 h-3 text-sky-600" />
-                            <span>Destino: Grupo &quot;{targetGroupName}&quot;</span>
-                          </>
+                          targetIsPrivateSpace ? (
+                            <>
+                              <Lock className="w-3 h-3 text-emerald-600" />
+                              <span>Destino: Conta Privada &quot;{targetGroupName}&quot;</span>
+                            </>
+                          ) : (
+                            <>
+                              <Users className="w-3 h-3 text-sky-600" />
+                              <span>Destino: Grupo &quot;{targetGroupName}&quot;</span>
+                            </>
+                          )
                         ) : (
                           <>
                             <Lock className="w-3 h-3 text-emerald-600" />
-                            <span>Destino: Minha Conta (Individual)</span>
+                            <span>Destino: Minha Conta (Principal)</span>
                           </>
                         )}
                       </span>

@@ -72,6 +72,7 @@ import type {
   Profile,
   ScheduledItem,
   ScheduledItemInput,
+  SpaceKind,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -376,27 +377,34 @@ export const supabaseService: DataService = {
       memberMap.set(String(m.group_id), m as FamilyMember);
     }
 
-    return (groupsRes.data ?? []).map((rawGroup) => {
-      const group: FamilyGroup = {
-        ...(rawGroup as FamilyGroup),
-        monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
-        hidden_category_ids: resolveHiddenCategoryIds(
-          (rawGroup as Record<string, unknown>).hidden_category_ids,
-          userId,
-          String(rawGroup.id)
-        ),
-      };
-      const existing = memberMap.get(group.id);
-      const membership: FamilyMember = existing ?? {
-        id: `super-admin-${group.id}`,
-        group_id: group.id,
-        user_id: userId,
-        role: 'admin',
-        can_view_group_balance: true,
-        joined_at: group.created_at,
-      };
-      return { group, membership };
-    });
+    return (groupsRes.data ?? [])
+      .filter((rawGroup) => {
+        const sk = ((rawGroup as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
+        return sk === 'group' || String(rawGroup.owner_id) === userId;
+      })
+      .map((rawGroup) => {
+        const spaceKind = ((rawGroup as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
+        const group: FamilyGroup = {
+          ...(rawGroup as FamilyGroup),
+          monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+          space_kind: spaceKind,
+          hidden_category_ids: resolveHiddenCategoryIds(
+            (rawGroup as Record<string, unknown>).hidden_category_ids,
+            userId,
+            String(rawGroup.id)
+          ),
+        };
+        const existing = memberMap.get(group.id);
+        const membership: FamilyMember = existing ?? {
+          id: `super-admin-${group.id}`,
+          group_id: group.id,
+          user_id: userId,
+          role: 'admin',
+          can_view_group_balance: true,
+          joined_at: group.created_at,
+        };
+        return { group, membership };
+      });
   },
 
   async getAllProfilesForSuperAdmin(): Promise<Profile[]> {
@@ -446,9 +454,16 @@ export const supabaseService: DataService = {
     if (error) throw translateError(error, 'Erro ao carregar grupos familiares.');
 
     return (data ?? [])
-      .filter((row: Record<string, unknown>) => Boolean(row.family_groups))
+      .filter((row: Record<string, unknown>) => {
+        const rawGroup = row.family_groups as FamilyGroup | null;
+        if (!rawGroup) return false;
+        const sk = ((rawGroup as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
+        return sk === 'group' || rawGroup.owner_id === userId;
+      })
       .map((row: Record<string, unknown>) => {
         const rawGroup = row.family_groups as FamilyGroup;
+        const spaceKind =
+          ((rawGroup as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? 'group';
         const membership: FamilyMember = {
           id: String(row.id),
           group_id: String(row.group_id),
@@ -460,6 +475,7 @@ export const supabaseService: DataService = {
         const group: FamilyGroup = {
           ...rawGroup,
           monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
+          space_kind: spaceKind,
           hidden_category_ids: resolveHiddenCategoryIds(
             (rawGroup as unknown as Record<string, unknown>).hidden_category_ids,
             userId,
@@ -470,19 +486,55 @@ export const supabaseService: DataService = {
       });
   },
 
-  async createGroup(userId: string, name: string, monthlyBudgetLimit: number): Promise<UserGroupMembership> {
+  async createGroup(
+    userId: string,
+    name: string,
+    monthlyBudgetLimit: number,
+    spaceKind: SpaceKind = 'group'
+  ): Promise<UserGroupMembership> {
     const client = requireClient();
-    const { data: group, error } = await client
+    let res = await client
       .from('family_groups')
       .insert({
         name: name.trim(),
         owner_id: userId,
         monthly_budget_limit: monthlyBudgetLimit,
+        space_kind: spaceKind,
       })
       .select('*')
       .single();
 
-    if (error) throw translateError(error, 'Não foi possível criar o grupo.');
+    if (res.error) {
+      const code = (res.error as { code?: string }).code ?? '';
+      const msg = res.error.message ?? '';
+      const isMissingCol = code === '42703' || code === 'PGRST204' || msg.includes('space_kind');
+      if (isMissingCol) {
+        if (spaceKind === 'personal') {
+          throw new Error(
+            'Execute a migração SQL 20261205_multi_accounts_spaces.sql no Supabase para habilitar múltiplas contas individuais.'
+          );
+        }
+        res = await client
+          .from('family_groups')
+          .insert({
+            name: name.trim(),
+            owner_id: userId,
+            monthly_budget_limit: monthlyBudgetLimit,
+          })
+          .select('*')
+          .single();
+      }
+    }
+
+    const { data: group, error } = res;
+    if (error || !group) {
+      throw translateError(
+        error,
+        spaceKind === 'personal'
+          ? 'Não foi possível criar a conta individual.'
+          : 'Não foi possível criar o grupo.'
+      );
+    }
 
     // Trigger on_family_group_created already inserts the admin membership
     const { data: membership, error: memberError } = await client
@@ -492,12 +544,14 @@ export const supabaseService: DataService = {
       .eq('user_id', userId)
       .single();
 
-    if (memberError) throw translateError(memberError, 'Grupo criado, mas erro ao carregar permissão.');
+    if (memberError) throw translateError(memberError, 'Espaço criado, mas erro ao carregar permissão.');
 
     return {
       group: {
         ...group,
         monthly_budget_limit: Number(group.monthly_budget_limit ?? 0),
+        space_kind:
+          ((group as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? spaceKind,
         hidden_category_ids: resolveHiddenCategoryIds(group.hidden_category_ids, userId, String(group.id)),
       },
       membership,
@@ -525,6 +579,8 @@ export const supabaseService: DataService = {
     return {
       ...data,
       monthly_budget_limit: Number(data.monthly_budget_limit ?? 0),
+      space_kind:
+        ((data as unknown as Record<string, unknown>).space_kind as SpaceKind) ?? 'group',
       hidden_category_ids: resolveHiddenCategoryIds(data.hidden_category_ids, '', String(data.id)),
     };
   },

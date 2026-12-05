@@ -8,10 +8,18 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenSwitcher }: HeaderProps) {
-  const { workspace, period, changeMonth, mode, profile, isSuperAdmin, setActiveTab, signOut } =
-    useApp();
-
-  const isPersonal = workspace.type === 'personal';
+  const {
+    workspace,
+    isSharedGroup,
+    isPrivateAccount,
+    period,
+    changeMonth,
+    mode,
+    profile,
+    isSuperAdmin,
+    setActiveTab,
+    signOut,
+  } = useApp();
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 pt-safe">
@@ -25,24 +33,28 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
           >
             <span
               className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                isPersonal
+                isPrivateAccount
                   ? 'bg-emerald-600 text-white'
                   : 'bg-sky-600 text-white'
               }`}
             >
-              {isPersonal ? <Lock className="w-4 h-4" /> : <Users className="w-4 h-4" />}
+              {isPrivateAccount ? <Lock className="w-4 h-4" /> : <Users className="w-4 h-4" />}
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1">
                 <span className="text-sm font-bold text-slate-900 truncate max-w-[145px]">
-                  {isPersonal ? 'Minha Conta' : `Grupo: ${workspace.group.name}`}
+                  {workspace.type === 'personal'
+                    ? 'Minha Conta'
+                    : isSharedGroup
+                    ? `Grupo: ${workspace.group.name}`
+                    : workspace.group.name}
                 </span>
                 <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
               </div>
               <p className="text-[11px] font-medium text-slate-500 truncate">
-                {isPersonal
-                  ? 'Finanças Individuais (Privado)'
-                  : workspace.membership.role === 'admin'
+                {isPrivateAccount
+                  ? 'Conta Individual (Privado)'
+                  : workspace.type === 'group' && workspace.membership.role === 'admin'
                   ? 'Patriarca / Admin'
                   : 'Membro da Família'}
               </p>

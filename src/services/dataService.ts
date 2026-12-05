@@ -16,6 +16,7 @@ import type {
   Profile,
   ScheduledItem,
   ScheduledItemInput,
+  SpaceKind,
   Transaction,
   TransactionInput,
   TransactionType,
@@ -63,7 +64,12 @@ export interface DataService {
 
   // Groups & Members
   getUserGroups(userId: string): Promise<UserGroupMembership[]>;
-  createGroup(userId: string, name: string, monthlyBudgetLimit: number): Promise<UserGroupMembership>;
+  createGroup(
+    userId: string,
+    name: string,
+    monthlyBudgetLimit: number,
+    spaceKind?: SpaceKind
+  ): Promise<UserGroupMembership>;
   joinGroupByCode(userId: string, inviteCode: string): Promise<string>;
   updateGroup(groupId: string, updates: Partial<Pick<FamilyGroup, 'name' | 'monthly_budget_limit'>>): Promise<FamilyGroup>;
   regenerateInviteCode(groupId: string): Promise<string>;

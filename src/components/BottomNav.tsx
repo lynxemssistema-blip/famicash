@@ -6,7 +6,7 @@ interface BottomNavProps {
 }
 
 export function BottomNav({ onOpenQuickAdd }: BottomNavProps) {
-  const { activeTab, setActiveTab, workspace } = useApp();
+  const { activeTab, setActiveTab, isSharedGroup } = useApp();
 
   const leftTabs: { id: NavTab; label: string; Icon: typeof Home }[] = [
     { id: 'home', label: 'Início', Icon: Home },
@@ -17,7 +17,7 @@ export function BottomNav({ onOpenQuickAdd }: BottomNavProps) {
     { id: 'goals', label: 'Planos', Icon: Target },
     {
       id: 'family',
-      label: workspace.type === 'group' ? 'Grupo' : 'Perfil',
+      label: isSharedGroup ? 'Grupo' : 'Perfil',
       Icon: Users,
     },
   ];

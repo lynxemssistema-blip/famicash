@@ -9,6 +9,7 @@ import {
   KeyRound,
   Landmark,
   Loader2,
+  Lock,
   LogOut,
   Plus,
   RefreshCw,
@@ -40,7 +41,7 @@ import { Avatar } from './Avatar';
 import { CategoryManagerPanel } from './CategoryManagerPanel';
 
 interface FamilyProfileViewProps {
-  onOpenGroupAction: () => void;
+  onOpenGroupAction: (mode?: 'personal' | 'create' | 'join') => void;
   onOpenSubscription: (plan?: BillingPlanKey) => void;
 }
 
@@ -53,13 +54,17 @@ export function FamilyProfileView({
     user,
     profile,
     workspace,
-    groups,
+    personalAccounts,
+    sharedGroups,
+    isSharedGroup,
     members,
     isGroupAdmin,
     isSuperAdmin,
     isPro,
     allProfiles,
+    setWorkspaceToPersonal,
     setWorkspaceToGroup,
+    openWorkspaceSelection,
     updateProfile,
     completePasswordChange,
     updateGroupBudget,
@@ -97,7 +102,8 @@ export function FamilyProfileView({
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
-  const isGroup = workspace.type === 'group';
+  const isGroup = isSharedGroup;
+  const isExtraPrivateAccount = workspace.type === 'group' && !isSharedGroup;
 
   async function handleCopy(text: string, label: string) {
     try {
@@ -127,7 +133,7 @@ export function FamilyProfileView({
 
   async function handleSaveGroupBudget(e: FormEvent) {
     e.preventDefault();
-    if (!isGroup) return;
+    if (workspace.type !== 'group') return;
     setSavingBudget(true);
     try {
       await updateGroupBudget(workspace.group.id, parseCurrencyInput(groupBudgetInput));
@@ -235,8 +241,50 @@ export function FamilyProfileView({
 
   return (
     <div className="space-y-5">
-      {/* GROUP MANAGEMENT SECTION (when active workspace is a family group) */}
-      {isGroup && (
+      {/* EXTRA PRIVATE ACCOUNT MANAGEMENT SECTION */}
+      {isExtraPrivateAccount && workspace.type === 'group' && (
+        <section className="space-y-3">
+          <div className="rounded-3xl bg-gradient-to-br from-emerald-900 to-slate-900 text-white p-5 shadow-lg space-y-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              <Lock className="w-3.5 h-3.5" />
+              Conta Individual Privada
+            </span>
+            <h2 className="text-lg font-extrabold font-display">{workspace.group.name}</h2>
+            <p className="text-xs text-emerald-100/80">
+              Esta conta individual pertence apenas ao seu login. Os dados não se misturam com sua conta principal nem com grupos.
+            </p>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Teto Mensal desta Conta</h3>
+              <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                {formatCurrency(workspace.group.monthly_budget_limit)}
+              </span>
+            </div>
+            <form onSubmit={handleSaveGroupBudget} className="flex gap-2">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={groupBudgetInput}
+                onChange={(e) => setGroupBudgetInput(e.target.value)}
+                placeholder="Ex.: 3500,00"
+                className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={savingBudget}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                {savingBudget ? 'Salvando...' : 'Atualizar'}
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+
+      {/* GROUP MANAGEMENT SECTION (when active workspace is a shared group) */}
+      {isGroup && workspace.type === 'group' && (
         <section className="space-y-4">
           {/* Invite Card */}
           <div className="rounded-3xl bg-gradient-to-br from-sky-900 to-slate-900 text-white p-5 shadow-lg space-y-4">
@@ -444,52 +492,121 @@ export function FamilyProfileView({
       {/* CATEGORIES MANAGEMENT (per user or per group) */}
       <CategoryManagerPanel />
 
-      {/* MY GROUPS QUICK LIST */}
-      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">Meus Grupos</h3>
+      {/* MY ACCOUNTS & GROUPS QUICK LIST */}
+      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900">Minhas Contas Individuais</h3>
           <button
             type="button"
-            onClick={onOpenGroupAction}
+            onClick={() => onOpenGroupAction('personal')}
             className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Criar / Entrar</span>
+            <span>Nova Conta</span>
           </button>
         </div>
 
-        {groups.length === 0 ? (
-          <p className="text-xs text-slate-500">
-            Você ainda não faz parte de nenhum grupo. Crie um para família, churrasco, festa ou viagem, ou entre com código de convite.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {groups.map(({ group, membership }) => (
-              <button
-                key={group.id}
-                type="button"
-                onClick={() => setWorkspaceToGroup(group.id)}
-                className={`w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
-                  workspace.type === 'group' && workspace.group.id === group.id
-                    ? 'border-sky-500 bg-sky-50/70'
-                    : 'border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                <div>
-                  <p className="text-xs font-bold text-slate-900">{group.name}</p>
-                  <p className="text-[11px] text-slate-500">
-                    {membership.role === 'admin' ? 'Patriarca / Admin' : 'Membro'} • {group.invite_code}
-                  </p>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceToPersonal()}
+            className={`w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+              workspace.type === 'personal'
+                ? 'border-emerald-500 bg-emerald-50/70'
+                : 'border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">Minha Conta (Principal)</p>
+                <p className="text-[11px] text-slate-500">100% privada</p>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+              {workspace.type === 'personal' ? 'Ativo' : 'Abrir'}
+            </span>
+          </button>
+
+          {personalAccounts.map(({ group }) => (
+            <button
+              key={group.id}
+              type="button"
+              onClick={() => setWorkspaceToGroup(group.id)}
+              className={`w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                workspace.type === 'group' && workspace.group.id === group.id
+                  ? 'border-emerald-500 bg-emerald-50/70'
+                  : 'border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Lock className="w-4 h-4 text-teal-600 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">{group.name}</p>
+                  <p className="text-[11px] text-slate-500">Conta individual privada</p>
                 </div>
-                <span className="text-[11px] font-semibold text-sky-700">
-                  {workspace.type === 'group' && workspace.group.id === group.id
-                    ? 'Ativo'
-                    : 'Abrir'}
-                </span>
-              </button>
-            ))}
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                {workspace.type === 'group' && workspace.group.id === group.id ? 'Ativo' : 'Abrir'}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="border-t border-slate-100 pt-3 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">Meus Grupos Compartilhados</h3>
+            <button
+              type="button"
+              onClick={() => onOpenGroupAction('create')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-sky-800"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Criar / Entrar</span>
+            </button>
           </div>
-        )}
+
+          {sharedGroups.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Você ainda não faz parte de nenhum grupo compartilhado. Crie um para família, churrasco, festa ou viagem, ou entre com código de convite.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {sharedGroups.map(({ group, membership }) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => setWorkspaceToGroup(group.id)}
+                  className={`w-full flex items-center justify-between p-3 rounded-2xl border text-left transition-all ${
+                    workspace.type === 'group' && workspace.group.id === group.id
+                      ? 'border-sky-500 bg-sky-50/70'
+                      : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">{group.name}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {membership.role === 'admin' ? 'Patriarca / Admin' : 'Membro'} • {group.invite_code}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-sky-700">
+                    {workspace.type === 'group' && workspace.group.id === group.id
+                      ? 'Ativo'
+                      : 'Abrir'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={openWorkspaceSelection}
+          className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 text-xs font-semibold transition-colors"
+        >
+          Ir para tela de escolha de conta / grupo
+        </button>
       </section>
 
       {/* PERSONAL PROFILE */}
@@ -688,7 +805,7 @@ export function FamilyProfileView({
               </h3>
             </div>
             <span className="text-[11px] font-bold text-amber-800">
-              {allProfiles.length} usuários • {groups.length} grupos
+              {allProfiles.length} usuários • {sharedGroups.length} grupos
             </span>
           </div>
           <p className="text-xs text-amber-900/80 leading-relaxed">
