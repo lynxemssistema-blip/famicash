@@ -30,9 +30,9 @@ function getMergedEvolutionSettings(array $config): array
         'instance_aliases' => [
             'Suporte Lynx' => trim((string) ($config['EVOLUTION_DISPLAY_NAME'] ?? 'Lynx EMS Sistema')) ?: 'Lynx EMS Sistema',
         ],
-        'min_delay_seconds' => 18,
-        'max_delay_seconds' => 138,
-        'daily_limit_per_instance' => 120,
+        'min_delay_seconds' => 90,
+        'max_delay_seconds' => 210,
+        'daily_limit_per_instance' => 60,
     ];
 
     try {
@@ -55,13 +55,13 @@ function getMergedEvolutionSettings(array $config): array
                 $defaults['instance_aliases'] = array_merge($defaults['instance_aliases'], $row['instance_aliases']);
             }
             if (isset($row['min_delay_seconds'])) {
-                $defaults['min_delay_seconds'] = max(10, (int) $row['min_delay_seconds']);
+                $defaults['min_delay_seconds'] = max(60, (int) $row['min_delay_seconds']);
             }
             if (isset($row['max_delay_seconds'])) {
-                $defaults['max_delay_seconds'] = max($defaults['min_delay_seconds'], (int) $row['max_delay_seconds']);
+                $defaults['max_delay_seconds'] = max($defaults['min_delay_seconds'], min(900, (int) $row['max_delay_seconds']));
             }
             if (isset($row['daily_limit_per_instance'])) {
-                $defaults['daily_limit_per_instance'] = max(1, (int) $row['daily_limit_per_instance']);
+                $defaults['daily_limit_per_instance'] = max(1, min(200, (int) $row['daily_limit_per_instance']));
             }
         }
     } catch (Throwable $ignore) {
@@ -69,6 +69,37 @@ function getMergedEvolutionSettings(array $config): array
     }
 
     return $defaults;
+}
+
+function isWithinBrazilBusinessHours(int $ts): bool
+{
+    $tz = new DateTimeZone('America/Sao_Paulo');
+    $dt = (new DateTimeImmutable('@' . $ts))->setTimezone($tz);
+    $hour = (int) $dt->format('G');
+    return $hour >= 8 && $hour < 21;
+}
+
+function adjustTimestampToBrazilBusinessHours(int $ts): int
+{
+    $tz = new DateTimeZone('America/Sao_Paulo');
+    $dt = (new DateTimeImmutable('@' . $ts))->setTimezone($tz);
+    $hour = (int) $dt->format('G');
+    if ($hour >= 8 && $hour < 21) {
+        return $ts;
+    }
+    if ($hour < 8) {
+        $target = $dt->setTime(8, 0, 0);
+    } else {
+        $target = $dt->modify('+1 day')->setTime(8, 0, 0);
+    }
+    return $target->getTimestamp() + random_int(0, 300);
+}
+
+function getBrazilDayStartUtcIso(int $ts): string
+{
+    $tz = new DateTimeZone('America/Sao_Paulo');
+    $dt = (new DateTimeImmutable('@' . $ts))->setTimezone($tz)->setTime(0, 0, 0);
+    return $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
 }
 
 function resolveInstanceDisplayName(string $technicalName, array $settings): string

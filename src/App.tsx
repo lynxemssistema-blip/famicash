@@ -138,7 +138,11 @@ function AppShell() {
       try {
         const res = await runEvolutionWorkerStep();
         if (cancelled) return;
-        if (res.processed > 0) {
+        if (
+          res.processed > 0 ||
+          (res.updatedDispatches?.length ?? 0) > 0 ||
+          (res.updatedCampaigns?.length ?? 0) > 0
+        ) {
           window.dispatchEvent(new CustomEvent(WA_WORKER_TICK_EVENT, { detail: res }));
         }
         if (res.sent > 0) {
@@ -147,7 +151,10 @@ function AppShell() {
             'info'
           );
         }
-        nextDelay = getNextWorkerPollDelayMs(res.nextScheduledFor);
+        nextDelay = getNextWorkerPollDelayMs(res.nextScheduledFor, Date.now(), {
+          dailyLimitReached: res.dailyLimitReached,
+          outsideBusinessHours: res.outsideBusinessHours,
+        });
       } catch {
         // Silent backoff on transient network errors or local dev mode
         nextDelay = 60_000;

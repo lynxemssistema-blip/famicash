@@ -7,11 +7,14 @@ import trackClickPhp from '../../public/api/track-click.php?raw';
 import migrationSql from '../../supabase/migrations/20261205_whatsapp_evolution_campaigns.sql?raw';
 import {
   buildUniqueWhatsAppMessage,
+  DEFAULT_DAILY_WA_LIMIT,
   FAMICASH_CREATIVES,
+  HARD_MIN_WA_DELAY_SECONDS,
   isBlockedByMonthlyLimit,
   MAX_WA_DELAY_SECONDS,
   MIN_WA_DELAY_SECONDS,
   randomDelaySeconds,
+  WA_BATCH_REST_EVERY,
 } from '../lib/whatsappCampaigns';
 import {
   formatDateTimeBR,
@@ -22,11 +25,13 @@ import {
   parseDateTimeBRToIso,
 } from '../lib/format';
 import {
+  applyWorkerDeltasToOverview,
   getNextWorkerPollDelayMs,
   isWaAutoRunnerEnabled,
   setWaAutoRunnerEnabled,
   tryAcquireWorkerLease,
 } from '../lib/waAutoRunner';
+import type { EvolutionOverviewResponse } from '../services/evolutionService';
 
 describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => {
   it('generates varied, concise FamiCash + Versão Grátis messages for every recipient', () => {
@@ -48,15 +53,18 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     expect(FAMICASH_CREATIVES.length).toBe(10);
   });
 
-  it('keeps randomized send delays strictly between 0.3 and 2.3 minutes (18s to 138s)', () => {
-    expect(MIN_WA_DELAY_SECONDS).toBe(18);
-    expect(MAX_WA_DELAY_SECONDS).toBe(138);
-    expect(randomDelaySeconds(18, 138, () => 0)).toBe(18);
-    expect(randomDelaySeconds(18, 138, () => 0.99999)).toBe(138);
+  it('keeps randomized send delays strictly inside Meta anti-ban pacing (90s to 210s)', () => {
+    expect(HARD_MIN_WA_DELAY_SECONDS).toBe(60);
+    expect(MIN_WA_DELAY_SECONDS).toBe(90);
+    expect(MAX_WA_DELAY_SECONDS).toBe(210);
+    expect(DEFAULT_DAILY_WA_LIMIT).toBe(60);
+    expect(WA_BATCH_REST_EVERY).toBe(10);
+    expect(randomDelaySeconds(90, 210, () => 0)).toBe(90);
+    expect(randomDelaySeconds(90, 210, () => 0.99999)).toBe(210);
     for (let i = 0; i < 50; i++) {
       const delay = randomDelaySeconds();
-      expect(delay).toBeGreaterThanOrEqual(18);
-      expect(delay).toBeLessThanOrEqual(138);
+      expect(delay).toBeGreaterThanOrEqual(90);
+      expect(delay).toBeLessThanOrEqual(210);
     }
   });
 
@@ -74,8 +82,17 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     expect(evolutionCommonPhp).toContain('requireSuperAdminAuth');
     expect(evolutionCommonPhp).toContain('Lynx EMS Sistema');
     expect(evolutionAdminPhp).toContain('create_campaign');
+    expect(evolutionAdminPhp).toContain('queue_action');
+    expect(evolutionAdminPhp).toContain('pause_all');
+    expect(evolutionAdminPhp).toContain('resume_all');
+    expect(evolutionAdminPhp).toContain('stop_all');
     expect(evolutionAdminPhp).toContain('lockedPhones');
     expect(evolutionWorkerPhp).toContain('skipped_monthly_limit');
+    expect(evolutionWorkerPhp).toContain('limit=1');
+    expect(evolutionWorkerPhp).toContain('updatedDispatches');
+    expect(evolutionWorkerPhp).toContain('updatedCampaigns');
+    expect(evolutionWorkerPhp).toContain('dailyLimitReached');
+    expect(evolutionWorkerPhp).toContain('outsideBusinessHours');
     expect(trackClickPhp).toContain('whatsapp');
     expect(htaccessRaw).toContain('evolution-common');
     expect(htaccessRaw).toContain('track-click.php?code=$1');
@@ -138,5 +155,125 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('patches only the affected contact, dispatch and campaign in place without reloading', () => {
+    const untouchedContact = {
+      id: 'c-2',
+      instance_name: 'Suporte Lynx',
+      instance_display_name: 'Lynx EMS Sistema',
+      phone: '553188888888',
+      remote_jid: '553188888888@s.whatsapp.net',
+      contact_name: 'Maria',
+      profile_pic_url: null,
+      opted_out: false,
+      last_sent_at: null,
+      last_sent_month: null,
+      blocked_current_month: false,
+      synced_at: '2026-12-05T18:00:00Z',
+    };
+    const untouchedDispatch = {
+      id: 'd-2',
+      campaign_id: 'camp-1',
+      contact_id: 'c-2',
+      instance_name: 'Suporte Lynx',
+      instance_display_name: 'Lynx EMS Sistema',
+      phone: '553188888888',
+      contact_name: 'Maria',
+      sent_month: '2026-12',
+      tracking_code: 'code2',
+      message_text: 'Oi Maria',
+      creative_url: null,
+      status: 'queued' as const,
+      scheduled_for: '2026-12-05T23:05:00Z',
+      sent_at: null,
+      error_message: null,
+      click_count: 0,
+      first_clicked_at: null,
+      last_clicked_at: null,
+      registered_user_id: null,
+      registered_at: null,
+      funnel_stage: 'queued' as const,
+      registered_user: null,
+    };
+
+    const overview: EvolutionOverviewResponse = {
+      currentMonth: '2026-12',
+      settings: {
+        api_url: 'https://evo.lynxems.com.br',
+        has_global_api_key: false,
+        default_instance: 'Suporte Lynx',
+        default_display_name: 'Lynx EMS Sistema',
+        has_instance_token: true,
+        min_delay_seconds: 90,
+        max_delay_seconds: 210,
+        daily_limit_per_instance: 60,
+        cron_url_hint: null,
+      },
+      instances: [],
+      contacts: [
+        { ...untouchedContact, id: 'c-1', phone: '553199999999', contact_name: 'Edson' },
+        untouchedContact,
+      ],
+      campaigns: [
+        {
+          id: 'camp-1',
+          name: 'Campanha Teste',
+          status: 'running',
+          send_instance: 'Suporte Lynx',
+          creative_path: null,
+          min_delay_seconds: 90,
+          max_delay_seconds: 210,
+          include_optout_footer: true,
+          scheduled_at: '2026-12-05T23:00:00Z',
+          total_targets: 2,
+          sent_count: 0,
+          failed_count: 0,
+          created_at: '2026-12-05T22:55:00Z',
+        },
+      ],
+      dispatches: [
+        { ...untouchedDispatch, id: 'd-1', contact_id: 'c-1', phone: '553199999999', contact_name: 'Edson' },
+        untouchedDispatch,
+      ],
+    };
+
+    const updated = applyWorkerDeltasToOverview(overview, {
+      processed: 1,
+      sent: 1,
+      failed: 0,
+      nextScheduledFor: '2026-12-05T23:05:00Z',
+      updatedDispatches: [
+        {
+          id: 'd-1',
+          campaign_id: 'camp-1',
+          contact_id: 'c-1',
+          phone: '553199999999',
+          status: 'sent',
+          sent_at: '2026-12-05T23:01:00Z',
+          sent_month: '2026-12',
+          error_message: null,
+        },
+      ],
+      updatedCampaigns: [
+        {
+          id: 'camp-1',
+          status: 'running',
+          sent_count: 1,
+          failed_count: 0,
+        },
+      ],
+    });
+
+    expect(updated.dispatches[0].status).toBe('sent');
+    expect(updated.dispatches[0].funnel_stage).toBe('sent');
+    expect(updated.dispatches[1]).toBe(untouchedDispatch);
+
+    expect(updated.contacts[0].blocked_current_month).toBe(true);
+    expect(updated.contacts[0].last_sent_month).toBe('2026-12');
+    expect(updated.contacts[1]).toBe(untouchedContact);
+
+    expect(updated.campaigns[0].sent_count).toBe(1);
+    expect(updated.campaigns[0].status).toBe('running');
   });
 });

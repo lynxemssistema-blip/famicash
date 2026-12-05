@@ -198,12 +198,47 @@ export async function updateWhatsAppCampaignStatus(
   });
 }
 
-export async function runEvolutionWorkerStep(): Promise<{
+export interface EvolutionWorkerDispatchDelta {
+  id: string;
+  campaign_id: string;
+  contact_id: string | null;
+  phone: string;
+  status: WaDispatchRow['status'];
+  scheduled_for?: string;
+  sent_at: string | null;
+  sent_month: string;
+  error_message: string | null;
+}
+
+export interface EvolutionWorkerCampaignDelta {
+  id: string;
+  status: WaCampaignRow['status'];
+  sent_count: number;
+  failed_count: number;
+}
+
+export interface EvolutionWorkerStepResult {
   processed: number;
   sent: number;
   failed: number;
   nextScheduledFor: string | null;
-}> {
+  updatedDispatches?: EvolutionWorkerDispatchDelta[];
+  updatedCampaigns?: EvolutionWorkerCampaignDelta[];
+  cooldownRemainingSeconds?: number;
+  dailyLimitReached?: boolean;
+  outsideBusinessHours?: boolean;
+}
+
+export async function runWhatsAppQueueAction(
+  op: 'pause_all' | 'resume_all' | 'stop_all'
+): Promise<{ ok: boolean; op: string; canceledCampaignIds?: string[] }> {
+  return callEvolutionEndpoint('/api/evolution-admin.php', {
+    action: 'queue_action',
+    op,
+  });
+}
+
+export async function runEvolutionWorkerStep(): Promise<EvolutionWorkerStepResult> {
   return callEvolutionEndpoint('/api/evolution-worker.php', {});
 }
 

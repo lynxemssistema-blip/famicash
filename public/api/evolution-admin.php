@@ -36,9 +36,9 @@ try {
         $apiUrl = rtrim(trim((string) ($input['api_url'] ?? '')), '/');
         $defaultInst = trim((string) ($input['default_instance'] ?? 'Suporte Lynx')) ?: 'Suporte Lynx';
         $displayName = trim((string) ($input['default_display_name'] ?? 'Lynx EMS Sistema')) ?: 'Lynx EMS Sistema';
-        $minDelay = max(18, (int) ($input['min_delay_seconds'] ?? 18));
-        $maxDelay = max($minDelay, min(600, (int) ($input['max_delay_seconds'] ?? 138)));
-        $dailyLimit = max(1, (int) ($input['daily_limit_per_instance'] ?? 120));
+        $minDelay = max(60, (int) ($input['min_delay_seconds'] ?? 90));
+        $maxDelay = max($minDelay, min(900, (int) ($input['max_delay_seconds'] ?? 210)));
+        $dailyLimit = max(1, min(200, (int) ($input['daily_limit_per_instance'] ?? 60)));
 
         $aliases = is_array($settings['instance_aliases'] ?? null) ? $settings['instance_aliases'] : [];
         $aliases[$defaultInst] = $displayName;
@@ -256,8 +256,8 @@ try {
         $sendInstance = trim((string) ($input['sendInstance'] ?? ''));
         $scheduledAtRaw = trim((string) ($input['scheduledAt'] ?? ''));
         $includeOptOut = isset($input['includeOptOutFooter']) ? (bool) $input['includeOptOutFooter'] : true;
-        $minDelay = max(18, (int) ($input['minDelaySeconds'] ?? $settings['min_delay_seconds'] ?? 18));
-        $maxDelay = max($minDelay, min(600, (int) ($input['maxDelaySeconds'] ?? $settings['max_delay_seconds'] ?? 138)));
+        $minDelay = max(60, (int) ($input['minDelaySeconds'] ?? $settings['min_delay_seconds'] ?? 90));
+        $maxDelay = max($minDelay, min(900, (int) ($input['maxDelaySeconds'] ?? $settings['max_delay_seconds'] ?? 210)));
 
         $contactIds = is_array($input['contactIds'] ?? null) ? $input['contactIds'] : [];
         if (count($contactIds) === 0) {
@@ -322,7 +322,7 @@ try {
         $queuedItems = [];
         $skippedMonthly = 0;
         $skippedOptOut = 0;
-        $cursorTs = $startTs;
+        $cursorTs = adjustTimestampToBrazilBusinessHours($startTs);
         $seed = random_int(1, 5000);
 
         foreach ($selectedContacts as $contact) {
@@ -341,6 +341,11 @@ try {
 
             if (count($queuedItems) > 0) {
                 $cursorTs += random_int($minDelay, $maxDelay);
+                if (count($queuedItems) % 10 === 0) {
+                    // Pausa automática Meta anti-ban (8 a 15 min a cada 10 mensagens)
+                    $cursorTs += random_int(480, 900);
+                }
+                $cursorTs = adjustTimestampToBrazilBusinessHours($cursorTs);
             }
 
             $code = generateTrackingCode();
@@ -462,6 +467,42 @@ try {
                 ['status' => 'canceled']
             );
         } elseif ($op === 'resume') {
+            $campMetaRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/wa_campaigns?id=eq.' . rawurlencode($campaignId) . '&select=min_delay_seconds&limit=1'
+            );
+            $campMinDelay = max(90, (int) ($campMetaRes['body'][0]['min_delay_seconds'] ?? 90));
+
+            $lastSentRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/wa_dispatches?status=eq.sent&select=sent_at&order=sent_at.desc&limit=1'
+            );
+            $lastSentTs = !empty($lastSentRes['body'][0]['sent_at'])
+                ? (strtotime((string) $lastSentRes['body'][0]['sent_at']) ?: 0)
+                : 0;
+            $safeResumeTs = adjustTimestampToBrazilBusinessHours(max(time() + 10, $lastSentTs + $campMinDelay));
+
+            $firstQueuedRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/wa_dispatches?campaign_id=eq.' . rawurlencode($campaignId)
+                    . '&status=eq.queued&select=id,scheduled_for&order=scheduled_for.asc&limit=1'
+            );
+            if (!empty($firstQueuedRes['body'][0]['id'])) {
+                $firstId = (string) $firstQueuedRes['body'][0]['id'];
+                $firstTs = strtotime((string) ($firstQueuedRes['body'][0]['scheduled_for'] ?? '')) ?: 0;
+                if ($firstTs < $safeResumeTs) {
+                    supabaseAdminRequest(
+                        $config,
+                        'PATCH',
+                        '/rest/v1/wa_dispatches?id=eq.' . rawurlencode($firstId),
+                        ['scheduled_for' => gmdate('Y-m-d\TH:i:s\Z', $safeResumeTs)]
+                    );
+                }
+            }
+
             supabaseAdminRequest(
                 $config,
                 'PATCH',
@@ -472,6 +513,121 @@ try {
 
         http_response_code(200);
         echo json_encode(['ok' => true]);
+        exit;
+    }
+
+    if ($action === 'queue_action') {
+        $op = trim((string) ($input['op'] ?? ''));
+        if (!in_array($op, ['pause_all', 'resume_all', 'stop_all'], true)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Operação de fila inválida.']);
+            exit;
+        }
+
+        $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+        if ($op === 'pause_all') {
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/wa_campaigns?status=in.(scheduled,running)',
+                ['status' => 'paused', 'updated_at' => $nowIso]
+            );
+            http_response_code(200);
+            echo json_encode(['ok' => true, 'op' => 'pause_all']);
+            exit;
+        }
+
+        if ($op === 'resume_all') {
+            $pausedRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/wa_campaigns?status=eq.paused&select=id,min_delay_seconds'
+            );
+            $pausedCampaigns = is_array($pausedRes['body']) ? $pausedRes['body'] : [];
+
+            $lastSentRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/wa_dispatches?status=eq.sent&select=sent_at&order=sent_at.desc&limit=1'
+            );
+            $lastSentTs = !empty($lastSentRes['body'][0]['sent_at'])
+                ? (strtotime((string) $lastSentRes['body'][0]['sent_at']) ?: 0)
+                : 0;
+
+            foreach ($pausedCampaigns as $pc) {
+                if (!is_array($pc) || empty($pc['id'])) continue;
+                $cid = (string) $pc['id'];
+                $cMinDelay = max(90, (int) ($pc['min_delay_seconds'] ?? 90));
+                $safeResumeTs = adjustTimestampToBrazilBusinessHours(max(time() + 10, $lastSentTs + $cMinDelay));
+
+                $firstQueuedRes = supabaseAdminRequest(
+                    $config,
+                    'GET',
+                    '/rest/v1/wa_dispatches?campaign_id=eq.' . rawurlencode($cid)
+                        . '&status=eq.queued&select=id,scheduled_for&order=scheduled_for.asc&limit=1'
+                );
+                if (!empty($firstQueuedRes['body'][0]['id'])) {
+                    $firstId = (string) $firstQueuedRes['body'][0]['id'];
+                    $firstTs = strtotime((string) ($firstQueuedRes['body'][0]['scheduled_for'] ?? '')) ?: 0;
+                    if ($firstTs < $safeResumeTs) {
+                        supabaseAdminRequest(
+                            $config,
+                            'PATCH',
+                            '/rest/v1/wa_dispatches?id=eq.' . rawurlencode($firstId),
+                            ['scheduled_for' => gmdate('Y-m-d\TH:i:s\Z', $safeResumeTs)]
+                        );
+                    }
+                }
+            }
+
+            if (count($pausedCampaigns) > 0) {
+                supabaseAdminRequest(
+                    $config,
+                    'PATCH',
+                    '/rest/v1/wa_campaigns?status=eq.paused',
+                    ['status' => 'running', 'updated_at' => $nowIso]
+                );
+            }
+
+            http_response_code(200);
+            echo json_encode(['ok' => true, 'op' => 'resume_all']);
+            exit;
+        }
+
+        // stop_all
+        $activeRes = supabaseAdminRequest(
+            $config,
+            'GET',
+            '/rest/v1/wa_campaigns?status=in.(scheduled,running,paused)&select=id'
+        );
+        $canceledCampaignIds = [];
+        if ($activeRes['status'] === 200 && is_array($activeRes['body'])) {
+            foreach ($activeRes['body'] as $row) {
+                if (is_array($row) && !empty($row['id'])) {
+                    $canceledCampaignIds[] = (string) $row['id'];
+                }
+            }
+        }
+
+        supabaseAdminRequest(
+            $config,
+            'PATCH',
+            '/rest/v1/wa_campaigns?status=in.(scheduled,running,paused)',
+            ['status' => 'canceled', 'updated_at' => $nowIso]
+        );
+        supabaseAdminRequest(
+            $config,
+            'PATCH',
+            '/rest/v1/wa_dispatches?status=in.(queued,sending)',
+            ['status' => 'canceled']
+        );
+
+        http_response_code(200);
+        echo json_encode([
+            'ok' => true,
+            'op' => 'stop_all',
+            'canceledCampaignIds' => $canceledCampaignIds,
+        ]);
         exit;
     }
 

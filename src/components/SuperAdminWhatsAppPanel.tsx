@@ -16,7 +16,9 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  ShieldCheck,
   Sparkles,
+  Square,
   UserPlus,
   Users,
   XCircle,
@@ -31,6 +33,7 @@ import {
   parseDateTimeBRToIso,
 } from '../lib/format';
 import {
+  applyWorkerDeltasToOverview,
   isWaAutoRunnerEnabled,
   notifyWaQueueUpdated,
   setWaAutoRunnerEnabled,
@@ -40,6 +43,7 @@ import {
 import {
   buildUniqueWhatsAppMessage,
   FAMICASH_CREATIVES,
+  HARD_MIN_WA_DELAY_SECONDS,
   MAX_WA_DELAY_SECONDS,
   MIN_WA_DELAY_SECONDS,
 } from '../lib/whatsappCampaigns';
@@ -47,11 +51,13 @@ import {
   createWhatsAppCampaign,
   getEvolutionOverview,
   runEvolutionWorkerStep,
+  runWhatsAppQueueAction,
   saveEvolutionSettings,
   syncEvolutionContacts,
   toggleContactOptOut,
   updateWhatsAppCampaignStatus,
   type EvolutionOverviewResponse,
+  type EvolutionWorkerStepResult,
 } from '../services/evolutionService';
 
 type WaSubTab = 'contacts' | 'schedule' | 'funnel';
@@ -67,6 +73,9 @@ export function SuperAdminWhatsAppPanel() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [creatingCampaign, setCreatingCampaign] = useState(false);
   const [runningWorker, setRunningWorker] = useState(false);
+  const [queueActionLoading, setQueueActionLoading] = useState<
+    'pause_all' | 'resume_all' | 'stop_all' | null
+  >(null);
   const [autoRunnerEnabled, setAutoRunnerEnabled] = useState(() => isWaAutoRunnerEnabled());
   const [configExpanded, setConfigExpanded] = useState(false);
   const [overview, setOverview] = useState<EvolutionOverviewResponse | null>(null);
@@ -111,48 +120,88 @@ export function SuperAdminWhatsAppPanel() {
   // Funnel filter
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('all');
 
-  const loadData = useCallback(async () => {
-    if (mode === 'demo') {
-      setLoading(false);
-      setLoadError(
-        'Módulo WhatsApp Evolution API disponível apenas no ambiente logado na Hostinger.'
-      );
-      return;
-    }
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await getEvolutionOverview();
-      setOverview(data);
-      setApiUrl(data.settings.api_url || '');
-      setDefaultInstance(data.settings.default_instance || 'Suporte Lynx');
-      setDefaultDisplayName(data.settings.default_display_name || 'Lynx EMS Sistema');
-      setMinDelaySec(data.settings.min_delay_seconds || MIN_WA_DELAY_SECONDS);
-      setMaxDelaySec(data.settings.max_delay_seconds || MAX_WA_DELAY_SECONDS);
-      if (!data.settings.api_url) {
-        setConfigExpanded(true);
+  const loadData = useCallback(
+    async (options?: { silent?: boolean; hydrateSettings?: boolean }) => {
+      if (mode === 'demo') {
+        setLoading(false);
+        setLoadError(
+          'Módulo WhatsApp Evolution API disponível apenas no ambiente logado na Hostinger.'
+        );
+        return;
       }
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'Não foi possível carregar o módulo WhatsApp.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [mode]);
+      if (!options?.silent) {
+        setLoading(true);
+      }
+      setLoadError(null);
+      try {
+        const data = await getEvolutionOverview();
+        setOverview(data);
+        if (options?.hydrateSettings !== false) {
+          setApiUrl(data.settings.api_url || '');
+          setDefaultInstance(data.settings.default_instance || 'Suporte Lynx');
+          setDefaultDisplayName(data.settings.default_display_name || 'Lynx EMS Sistema');
+          setMinDelaySec(
+            Math.max(HARD_MIN_WA_DELAY_SECONDS, data.settings.min_delay_seconds || MIN_WA_DELAY_SECONDS)
+          );
+          setMaxDelaySec(
+            Math.max(
+              HARD_MIN_WA_DELAY_SECONDS,
+              data.settings.max_delay_seconds || MAX_WA_DELAY_SECONDS
+            )
+          );
+          if (!data.settings.api_url) {
+            setConfigExpanded(true);
+          }
+        }
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : 'Não foi possível carregar o módulo WhatsApp.'
+        );
+      } finally {
+        if (!options?.silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [mode]
+  );
+
+  const applyWorkerResultInPlace = useCallback(
+    (result: EvolutionWorkerStepResult) => {
+      const hasDeltas =
+        (result.updatedDispatches && result.updatedDispatches.length > 0) ||
+        (result.updatedCampaigns && result.updatedCampaigns.length > 0);
+      if (hasDeltas) {
+        setOverview((prev) => (prev ? applyWorkerDeltasToOverview(prev, result) : prev));
+        const sentContactIds = new Set(
+          (result.updatedDispatches ?? [])
+            .filter((d) => d.status === 'sent' && d.contact_id)
+            .map((d) => d.contact_id as string)
+        );
+        if (sentContactIds.size > 0) {
+          setSelectedContactIds((prev) => prev.filter((id) => !sentContactIds.has(id)));
+        }
+      } else if (result.processed > 0) {
+        void loadData({ silent: true, hydrateSettings: false });
+      }
+    },
+    [loadData]
+  );
 
   useEffect(() => {
-    loadData();
+    void loadData({ silent: false, hydrateSettings: true });
   }, [loadData]);
 
-  // Sync toggle state and live funnel list with the global background runner in AppShell
+  // Sync toggle state and patch ONLY changed contact/dispatch/campaign rows when worker fires
   useEffect(() => {
     const syncToggle = () => {
       setAutoRunnerEnabled(isWaAutoRunnerEnabled());
     };
-    const handleWorkerTick = () => {
-      if (mode !== 'demo') {
-        void loadData();
+    const handleWorkerTick = (event: Event) => {
+      if (mode === 'demo') return;
+      const detail = (event as CustomEvent<EvolutionWorkerStepResult | undefined>).detail;
+      if (detail) {
+        applyWorkerResultInPlace(detail);
       }
     };
     window.addEventListener(WA_AUTO_RUNNER_CHANGE_EVENT, syncToggle);
@@ -163,12 +212,24 @@ export function SuperAdminWhatsAppPanel() {
       window.removeEventListener('storage', syncToggle);
       window.removeEventListener(WA_WORKER_TICK_EVENT, handleWorkerTick);
     };
-  }, [mode, loadData]);
+  }, [mode, applyWorkerResultInPlace]);
 
   const contacts = useMemo(() => overview?.contacts ?? [], [overview]);
   const instances = useMemo(() => overview?.instances ?? [], [overview]);
   const campaigns = useMemo(() => overview?.campaigns ?? [], [overview]);
   const dispatches = useMemo(() => overview?.dispatches ?? [], [overview]);
+  const hasActiveQueue = useMemo(
+    () => campaigns.some((c) => c.status === 'scheduled' || c.status === 'running'),
+    [campaigns]
+  );
+  const hasPausedQueue = useMemo(
+    () => campaigns.some((c) => c.status === 'paused'),
+    [campaigns]
+  );
+  const queuedDispatchesCount = useMemo(
+    () => dispatches.filter((d) => d.status === 'queued' || d.status === 'sending').length,
+    [dispatches]
+  );
 
   const eligibleContacts = useMemo(
     () => contacts.filter((c) => !c.opted_out && !c.blocked_current_month),
@@ -234,7 +295,7 @@ export function SuperAdminWhatsAppPanel() {
       });
       setGlobalApiKey('');
       setInstanceToken('');
-      await loadData();
+      await loadData({ silent: true, hydrateSettings: true });
       showToast('Configurações da Evolution API salvas!');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao salvar configurações.', 'error');
@@ -247,7 +308,7 @@ export function SuperAdminWhatsAppPanel() {
     setSyncingContacts(true);
     try {
       const res = await syncEvolutionContacts();
-      await loadData();
+      await loadData({ silent: true, hydrateSettings: false });
       showToast(`${res.totalSynced} contato(s) sincronizado(s) de ${res.instances.length} instância(s)!`);
     } catch (err) {
       showToast(
@@ -283,7 +344,16 @@ export function SuperAdminWhatsAppPanel() {
       if (nextVal) {
         setSelectedContactIds((prev) => prev.filter((id) => id !== contactId));
       }
-      await loadData();
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              contacts: prev.contacts.map((c) =>
+                c.id === contactId ? { ...c, opted_out: nextVal } : c
+              ),
+            }
+          : prev
+      );
       showToast(nextVal ? 'Contato marcado como Opt-out.' : 'Opt-out removido do contato.', 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar opt-out.', 'error');
@@ -312,7 +382,7 @@ export function SuperAdminWhatsAppPanel() {
         contactIds: selectedContactIds,
       });
       setSelectedContactIds([]);
-      await loadData();
+      await loadData({ silent: true, hydrateSettings: false });
       notifyWaQueueUpdated();
       setSubTab('funnel');
       showToast(
@@ -329,13 +399,24 @@ export function SuperAdminWhatsAppPanel() {
     setRunningWorker(true);
     try {
       const res = await runEvolutionWorkerStep();
-      await loadData();
-      showToast(
-        res.processed > 0
-          ? `Processados: ${res.processed} • Enviados: ${res.sent} • Falhas: ${res.failed}`
-          : 'Nenhum envio vencido para disparar neste exato segundo.',
-        'info'
-      );
+      applyWorkerResultInPlace(res);
+      if (res.outsideBusinessHours) {
+        showToast('Proteção Meta: fora do horário comercial (08h às 21h BRT).', 'info');
+      } else if (res.dailyLimitReached) {
+        showToast('Proteção Meta: cota diária atingida hoje. Continua amanhã às 08h.', 'info');
+      } else if (res.cooldownRemainingSeconds && res.cooldownRemainingSeconds > 0 && res.processed === 0) {
+        showToast(
+          `Proteção Meta ativa: aguarde ${res.cooldownRemainingSeconds}s para o próximo envio.`,
+          'info'
+        );
+      } else {
+        showToast(
+          res.processed > 0
+            ? `Processados: ${res.processed} • Enviados: ${res.sent} • Falhas: ${res.failed}`
+            : 'Nenhum envio vencido para disparar neste exato segundo.',
+          'info'
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao processar fila.', 'error');
     } finally {
@@ -346,7 +427,47 @@ export function SuperAdminWhatsAppPanel() {
   async function handleCampaignOp(campaignId: string, op: 'pause' | 'resume' | 'cancel') {
     try {
       await updateWhatsAppCampaignStatus(campaignId, op);
-      await loadData();
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const nextStatus =
+          op === 'pause' ? 'paused' : op === 'resume' ? 'running' : 'canceled';
+        const dispatches =
+          op === 'cancel'
+            ? prev.dispatches.map((d) =>
+                d.campaign_id === campaignId && (d.status === 'queued' || d.status === 'sending')
+                  ? { ...d, status: 'canceled' as const, funnel_stage: 'canceled' as const }
+                  : d
+              )
+            : prev.dispatches;
+        const canceledContactIds = new Set(
+          op === 'cancel'
+            ? prev.dispatches
+                .filter(
+                  (d) =>
+                    d.campaign_id === campaignId &&
+                    (d.status === 'queued' || d.status === 'sending') &&
+                    d.contact_id
+                )
+                .map((d) => d.contact_id as string)
+            : []
+        );
+        const contacts =
+          canceledContactIds.size > 0
+            ? prev.contacts.map((c) =>
+                canceledContactIds.has(c.id) && !c.last_sent_at
+                  ? { ...c, blocked_current_month: false }
+                  : c
+              )
+            : prev.contacts;
+        return {
+          ...prev,
+          campaigns: prev.campaigns.map((camp) =>
+            camp.id === campaignId ? { ...camp, status: nextStatus } : camp
+          ),
+          dispatches,
+          contacts,
+        };
+      });
       if (op === 'resume') {
         notifyWaQueueUpdated();
       }
@@ -354,12 +475,98 @@ export function SuperAdminWhatsAppPanel() {
         op === 'pause'
           ? 'Campanha pausada.'
           : op === 'resume'
-          ? 'Campanha retomada!'
-          : 'Campanha cancelada.',
+          ? 'Campanha retomada com espaçamento seguro Meta!'
+          : 'Campanha parada e contatos pendentes liberados.',
         'info'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar campanha.', 'error');
+    }
+  }
+
+  async function handleQueueAction(op: 'pause_all' | 'resume_all' | 'stop_all') {
+    if (
+      op === 'stop_all' &&
+      !window.confirm(
+        'Parar e cancelar toda a fila pendente? Os contatos ainda não enviados serão liberados do bloqueio mensal.'
+      )
+    ) {
+      return;
+    }
+    setQueueActionLoading(op);
+    try {
+      await runWhatsAppQueueAction(op);
+      if (op === 'pause_all') {
+        setWaAutoRunnerEnabled(false);
+        setAutoRunnerEnabled(false);
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                campaigns: prev.campaigns.map((c) =>
+                  c.status === 'scheduled' || c.status === 'running'
+                    ? { ...c, status: 'paused' }
+                    : c
+                ),
+              }
+            : prev
+        );
+        showToast('Toda a fila foi pausada.', 'info');
+      } else if (op === 'resume_all') {
+        setWaAutoRunnerEnabled(true);
+        setAutoRunnerEnabled(true);
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                campaigns: prev.campaigns.map((c) =>
+                  c.status === 'paused' ? { ...c, status: 'running' } : c
+                ),
+              }
+            : prev
+        );
+        notifyWaQueueUpdated();
+        showToast('Fila retomada com proteção anti-ban Meta!');
+      } else {
+        setWaAutoRunnerEnabled(false);
+        setAutoRunnerEnabled(false);
+        setOverview((prev) => {
+          if (!prev) return prev;
+          const canceledContactIds = new Set(
+            prev.dispatches
+              .filter(
+                (d) => (d.status === 'queued' || d.status === 'sending') && d.contact_id
+              )
+              .map((d) => d.contact_id as string)
+          );
+          return {
+            ...prev,
+            campaigns: prev.campaigns.map((c) =>
+              c.status === 'scheduled' || c.status === 'running' || c.status === 'paused'
+                ? { ...c, status: 'canceled' }
+                : c
+            ),
+            dispatches: prev.dispatches.map((d) =>
+              d.status === 'queued' || d.status === 'sending'
+                ? { ...d, status: 'canceled', funnel_stage: 'canceled' }
+                : d
+            ),
+            contacts:
+              canceledContactIds.size > 0
+                ? prev.contacts.map((c) =>
+                    canceledContactIds.has(c.id) && !c.last_sent_at
+                      ? { ...c, blocked_current_month: false }
+                      : c
+                  )
+                : prev.contacts,
+          };
+        });
+        showToast('Fila parada e envios pendentes cancelados.', 'info');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao controlar a fila.', 'error');
+    } finally {
+      setQueueActionLoading(null);
     }
   }
 
@@ -375,7 +582,7 @@ export function SuperAdminWhatsAppPanel() {
     includeOptOutFooter,
   });
 
-  if (loading) {
+  if (loading && !overview) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
         <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
@@ -404,7 +611,7 @@ export function SuperAdminWhatsAppPanel() {
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Regra mensal ativa: <strong>máximo 1 envio por número no mesmo mês</strong> (
-              {overview?.currentMonth ?? ''}) • Intervalo 0,3 a 2,3 min
+              {overview?.currentMonth ?? ''}) • Proteção Meta: 1,5 a 3,5 min (máx. 60/dia)
             </p>
           </div>
           <button
@@ -449,7 +656,7 @@ export function SuperAdminWhatsAppPanel() {
           </button>
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => void loadData({ silent: true, hydrateSettings: false })}
             className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
           >
             Atualizar Funil
@@ -904,32 +1111,44 @@ export function SuperAdminWhatsAppPanel() {
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                  Mín. (seg) • 0,3m
+                  Mín. (seg) • Meta ≥ 1,5m
                 </label>
                 <input
                   type="number"
-                  min={18}
-                  max={300}
+                  min={HARD_MIN_WA_DELAY_SECONDS}
+                  max={600}
                   value={minDelaySec}
-                  onChange={(e) => setMinDelaySec(Math.max(18, Number(e.target.value) || 18))}
+                  onChange={(e) =>
+                    setMinDelaySec(
+                      Math.max(HARD_MIN_WA_DELAY_SECONDS, Number(e.target.value) || MIN_WA_DELAY_SECONDS)
+                    )
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                  Máx. (seg) • 2,3m
+                  Máx. (seg) • Meta 3,5m
                 </label>
                 <input
                   type="number"
                   min={minDelaySec}
-                  max={600}
+                  max={900}
                   value={maxDelaySec}
                   onChange={(e) =>
-                    setMaxDelaySec(Math.max(minDelaySec, Number(e.target.value) || 138))
+                    setMaxDelaySec(Math.max(minDelaySec, Number(e.target.value) || MAX_WA_DELAY_SECONDS))
                   }
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
                 />
               </div>
+            </div>
+
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-2.5 flex items-start gap-2 text-[11px] text-emerald-950">
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                <strong>Proteção Meta anti-bloqueio ativa:</strong> 1 envio por vez (1,5–3,5 min),
+                pausa extra de 8–15 min a cada 10 mensagens, limite de 60/dia e janela das 08h às 21h BRT.
+              </span>
             </div>
           </div>
 
@@ -1037,9 +1256,45 @@ export function SuperAdminWhatsAppPanel() {
       {/* SUB-TAB 3: QUEUE & CONVERSION FUNNEL */}
       {subTab === 'funnel' && (
         <section className="space-y-3">
-          {/* Worker Runner Controls */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
+          {/* Worker Runner & Queue Controls */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActiveQueue && (
+                <button
+                  type="button"
+                  disabled={queueActionLoading !== null}
+                  onClick={() => void handleQueueAction('pause_all')}
+                  className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 disabled:opacity-50 text-amber-950 font-bold inline-flex items-center gap-1"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>{queueActionLoading === 'pause_all' ? 'Pausando...' : 'Pausar Fila'}</span>
+                </button>
+              )}
+
+              {hasPausedQueue && (
+                <button
+                  type="button"
+                  disabled={queueActionLoading !== null}
+                  onClick={() => void handleQueueAction('resume_all')}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{queueActionLoading === 'resume_all' ? 'Retomando...' : 'Retomar Fila'}</span>
+                </button>
+              )}
+
+              {(hasActiveQueue || hasPausedQueue || queuedDispatchesCount > 0) && (
+                <button
+                  type="button"
+                  disabled={queueActionLoading !== null}
+                  onClick={() => void handleQueueAction('stop_all')}
+                  className="px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 disabled:opacity-50 text-rose-900 font-bold inline-flex items-center gap-1"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>{queueActionLoading === 'stop_all' ? 'Parando...' : 'Parar Fila'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={runningWorker}
@@ -1047,7 +1302,7 @@ export function SuperAdminWhatsAppPanel() {
                 className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>{runningWorker ? 'Processando...' : 'Processar Fila Agora'}</span>
+                <span>{runningWorker ? 'Processando...' : 'Processar 1 Envio'}</span>
               </button>
 
               <button
@@ -1082,11 +1337,12 @@ export function SuperAdminWhatsAppPanel() {
                 )}
               </button>
             </div>
-            <span className="text-[10px] text-slate-500">
+            <p className="text-[10px] text-slate-500 leading-relaxed">
+              Proteção Meta ativa: <strong>1,5–3,5 min</strong> entre envios • Pausa <strong>8–15 min</strong> a cada 10 msgs • Máx. <strong>60/dia</strong> • Janela <strong>08h–21h BRT</strong>.{' '}
               {autoRunnerEnabled
-                ? 'Roda automaticamente com qualquer tela do FamiCash aberta (0,3–2,3 min)'
-                : 'Pausado no navegador (Cron da Hostinger continua funcionando se configurado)'}
-            </span>
+                ? 'Atualiza contato a contato ao vivo sem recarregar a página.'
+                : 'Auto-envio do navegador pausado.'}
+            </p>
           </div>
 
           {/* Campaigns List */}

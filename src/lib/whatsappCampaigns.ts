@@ -1,5 +1,8 @@
-export const MIN_WA_DELAY_SECONDS = 18; // 0,3 min
-export const MAX_WA_DELAY_SECONDS = 138; // 2,3 min
+export const HARD_MIN_WA_DELAY_SECONDS = 60; // piso anti-ban Meta (1 min)
+export const MIN_WA_DELAY_SECONDS = 90; // 1,5 min padrão seguro Meta
+export const MAX_WA_DELAY_SECONDS = 210; // 3,5 min padrão seguro Meta
+export const DEFAULT_DAILY_WA_LIMIT = 60;
+export const WA_BATCH_REST_EVERY = 10;
 
 export interface FamiCashCreativeOption {
   id: string;
