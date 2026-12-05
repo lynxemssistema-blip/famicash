@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import htaccessRaw from '../../public/.htaccess?raw';
+import evolutionAdminPhp from '../../public/api/evolution-admin.php?raw';
+import evolutionCommonPhp from '../../public/api/evolution-common.php?raw';
+import evolutionWorkerPhp from '../../public/api/evolution-worker.php?raw';
+import trackClickPhp from '../../public/api/track-click.php?raw';
+import migrationSql from '../../supabase/migrations/20261205_whatsapp_evolution_campaigns.sql?raw';
+import {
+  buildUniqueWhatsAppMessage,
+  FAMICASH_CREATIVES,
+  isBlockedByMonthlyLimit,
+  MAX_WA_DELAY_SECONDS,
+  MIN_WA_DELAY_SECONDS,
+  randomDelaySeconds,
+} from '../lib/whatsappCampaigns';
+
+describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => {
+  it('generates varied, concise FamiCash + Versão Grátis messages for every recipient', () => {
+    const generated = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const msg = buildUniqueWhatsAppMessage({
+        contactName: i % 2 === 0 ? 'Ana Paula' : 'Marcos',
+        trackingUrl: `https://famicash.lynxems.com.br/r/code${i}`,
+        variantSeed: i,
+        includeOptOutFooter: true,
+      });
+      expect(msg).toContain('FamiCash');
+      expect(msg).toContain('Versão Grátis');
+      expect(msg).toContain(`https://famicash.lynxems.com.br/r/code${i}`);
+      expect(msg.length).toBeLessThanOrEqual(420);
+      generated.add(msg);
+    }
+    expect(generated.size).toBe(20);
+    expect(FAMICASH_CREATIVES.length).toBe(10);
+  });
+
+  it('keeps randomized send delays strictly between 0.3 and 2.3 minutes (18s to 138s)', () => {
+    expect(MIN_WA_DELAY_SECONDS).toBe(18);
+    expect(MAX_WA_DELAY_SECONDS).toBe(138);
+    expect(randomDelaySeconds(18, 138, () => 0)).toBe(18);
+    expect(randomDelaySeconds(18, 138, () => 0.99999)).toBe(138);
+    for (let i = 0; i < 50; i++) {
+      const delay = randomDelaySeconds();
+      expect(delay).toBeGreaterThanOrEqual(18);
+      expect(delay).toBeLessThanOrEqual(138);
+    }
+  });
+
+  it('enforces the 1-message-per-phone-per-month lock cleanly', () => {
+    expect(isBlockedByMonthlyLimit('2026-12', '2026-12')).toBe(true);
+    expect(isBlockedByMonthlyLimit('2026-11', '2026-12')).toBe(false);
+    expect(isBlockedByMonthlyLimit(null, '2026-12')).toBe(false);
+  });
+
+  it('enforces Lynx EMS Sistema alias, Super Admin auth, preview-bot filter and SQL monthly index', () => {
+    expect(migrationSql).toContain('idx_wa_dispatches_unique_phone_month');
+    expect(migrationSql).toContain('public.is_super_admin()');
+    expect(migrationSql).toContain('Lynx EMS Sistema');
+
+    expect(evolutionCommonPhp).toContain('requireSuperAdminAuth');
+    expect(evolutionCommonPhp).toContain('Lynx EMS Sistema');
+    expect(evolutionAdminPhp).toContain('create_campaign');
+    expect(evolutionAdminPhp).toContain('lockedPhones');
+    expect(evolutionWorkerPhp).toContain('skipped_monthly_limit');
+    expect(trackClickPhp).toContain('whatsapp');
+    expect(htaccessRaw).toContain('evolution-common');
+    expect(htaccessRaw).toContain('track-click.php?code=$1');
+  });
+});

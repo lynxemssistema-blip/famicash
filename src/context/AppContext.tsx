@@ -13,6 +13,7 @@ import {
 import { syncCustomerToAsaas } from '../services/asaasService';
 import type { AuthUser, DataService, GroupAccessUpdate, UserAccessUpdate } from '../services/dataService';
 import { demoService, resetDemoData, switchDemoUser } from '../services/demoService';
+import { trackCampaignSignupRef } from '../services/evolutionService';
 import { requestAccountDeletion } from '../services/lgpdService';
 import { supabaseService } from '../services/supabaseService';
 import type {
@@ -78,6 +79,7 @@ interface ToastMessage {
 const MODE_STORAGE_KEY = 'famicash_app_mode';
 const WORKSPACE_STORAGE_KEY = 'famicash_active_workspace';
 const PENDING_INVITE_KEY = 'famicash_pending_invite';
+const PENDING_REF_KEY = 'famicash_campaign_ref';
 const SPACE_CHOSEN_KEY = 'famicash_space_chosen_user';
 
 interface AppContextValue {
@@ -222,8 +224,22 @@ function readStoredPendingInvite(): string | null {
   return null;
 }
 
+function captureCampaignRefFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams(window.location.search);
+  const ref = params.get('ref')?.trim();
+  if (ref) {
+    window.localStorage.setItem(PENDING_REF_KEY, ref);
+    params.delete('ref');
+    const newSearch = params.toString();
+    const newUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', newUrl);
+  }
+}
+
 function readInviteFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
+  captureCampaignRefFromUrl();
   const params = new URLSearchParams(window.location.search);
   const invite = params.get('invite')?.trim().toUpperCase();
   if (invite) {
@@ -419,6 +435,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const loadedProfile = await service.getProfile(authUser.id);
       const isSuper = Boolean(loadedProfile.is_super_admin);
+
+      if (mode === 'supabase') {
+        const pendingRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim();
+        if (pendingRef) {
+          window.localStorage.removeItem(PENDING_REF_KEY);
+          trackCampaignSignupRef(pendingRef).catch(() => undefined);
+        }
+      }
 
       let joinedGroupId: string | null = null;
       const pendingCode = readStoredPendingInvite();

@@ -86,7 +86,7 @@ describe('LGPD compliance and security hardening checks', () => {
     expect(htaccessRaw).toContain("worker-src 'self' blob:");
     expect(htaccessRaw).toContain('X-Frame-Options "DENY"');
     expect(htaccessRaw).toContain('X-Content-Type-Options "nosniff"');
-    expect(htaccessRaw).toContain('^(config(\\.example)?|asaas-common)\\.php$');
+    expect(htaccessRaw).toContain('^(config(\\.example)?|asaas-common|evolution-common)\\.php$');
   });
 
   it('hardens AI, Asaas, password recovery and LGPD account deletion PHP endpoints', () => {

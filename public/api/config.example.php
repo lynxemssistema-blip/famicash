@@ -16,4 +16,10 @@ return [
     'ASAAS_WEBHOOK_TOKEN' => 'seu_token_webhook_asaas',
     'ASAAS_CUSTOMER_GROUP' => 'famicash',
     'ASAAS_SYNC_EMAIL' => 'seu-email-admin@dominio.com.br',
+    'EVOLUTION_API_URL' => 'https://sua-evolution-api.com.br',
+    'EVOLUTION_API_KEY' => 'sua_global_api_key_evolution',
+    'EVOLUTION_DEFAULT_INSTANCE' => 'Suporte Lynx',
+    'EVOLUTION_DISPLAY_NAME' => 'Lynx EMS Sistema',
+    'EVOLUTION_INSTANCE_TOKEN' => 'seu_token_instancia_evolution',
+    'EVOLUTION_CRON_TOKEN' => 'gere_um_token_secreto_cron',
 ];

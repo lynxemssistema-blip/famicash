@@ -11,6 +11,9 @@
   # Rota limpa de Webhook Asaas (aceita /webhook/assas e /webhook/asaas)
   RewriteRule ^webhook/(assas|asaas)/?$ /api/asaas-webhook.php [L,QSA,NC]
 
+  # Link rastreavel curto para campanhas WhatsApp Super Admin -> /api/track-click.php
+  RewriteRule ^r/([A-Za-z0-9_-]+)/?$ /api/track-click.php?code=$1 [L,QSA]
+
   # SPA Fallback: envia rotas desconhecidas para index.html mantendo query string (?invite=...)
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
@@ -19,7 +22,7 @@
 </IfModule>
 
 # Bloquear acesso direto ao arquivo de credenciais e bibliotecas internas PHP
-<FilesMatch "^(config(\.example)?|asaas-common)\.php$">
+<FilesMatch "^(config(\.example)?|asaas-common|evolution-common)\.php$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

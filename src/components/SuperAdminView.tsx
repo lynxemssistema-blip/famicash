@@ -5,6 +5,7 @@ import {
   Crown,
   History,
   Landmark,
+  MessageSquare,
   RefreshCw,
   ShieldCheck,
   Users,
@@ -15,8 +16,9 @@ import { getGroupPlanTierLabel, getGroupTierDefaultMaxMembers } from '../lib/pla
 import { syncAsaasReceivedPayments, type AsaasSyncResult } from '../services/asaasService';
 import type { GroupPlanTier, PlanStatus, PlanTier } from '../types/database';
 import { AuditHistorySection } from './AuditHistorySection';
+import { SuperAdminWhatsAppPanel } from './SuperAdminWhatsAppPanel';
 
-type AdminSectionTab = 'users' | 'groups' | 'asaas' | 'audit';
+type AdminSectionTab = 'users' | 'groups' | 'whatsapp' | 'asaas' | 'audit';
 type UserFilter = 'all' | 'pro' | 'free' | 'attention';
 
 const ADMIN_PERIOD_PRESETS = [
@@ -273,7 +275,7 @@ export function SuperAdminView() {
       </section>
 
       {/* Section Switcher */}
-      <div className="grid grid-cols-4 bg-white border border-slate-200/80 p-1 rounded-2xl text-[11px] font-bold shadow-xs">
+      <div className="grid grid-cols-5 bg-white border border-slate-200/80 p-1 rounded-2xl text-[10px] font-bold shadow-xs">
         <button
           type="button"
           onClick={() => setSection('users')}
@@ -297,6 +299,18 @@ export function SuperAdminView() {
         >
           <Users className="w-3.5 h-3.5 shrink-0" />
           <span>Grupos</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('whatsapp')}
+          className={`py-2 px-1 rounded-xl flex items-center justify-center gap-1 transition-all ${
+            section === 'whatsapp'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-emerald-700 hover:text-emerald-900'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+          <span>WhatsApp</span>
         </button>
         <button
           type="button"
@@ -727,6 +741,9 @@ export function SuperAdminView() {
           )}
         </section>
       )}
+
+      {/* WHATSAPP EVOLUTION CAMPAIGNS */}
+      {section === 'whatsapp' && <SuperAdminWhatsAppPanel />}
 
       {/* GLOBAL AUDIT LOGS */}
       {section === 'audit' && <AuditHistorySection />}
