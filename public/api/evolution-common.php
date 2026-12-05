@@ -202,7 +202,7 @@ function buildUniqueFamiCashMessage(
 
     $msg = "{$g}\n\n{$b}\n\n{$f}\n{$trackingUrl}";
     if ($includeOptOut) {
-        $msg .= "\n\n_Se não quiser receber avisos, responda SAIR._";
+        $msg .= "\n\n_Se não quiser receber avisos, responda PARAR._";
     }
     return $msg;
 }

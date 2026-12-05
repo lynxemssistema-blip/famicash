@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import htaccessRaw from '../../public/.htaccess?raw';
 import evolutionAdminPhp from '../../public/api/evolution-admin.php?raw';
 import evolutionCommonPhp from '../../public/api/evolution-common.php?raw';
+import evolutionWebhookPhp from '../../public/api/evolution-webhook.php?raw';
 import evolutionWorkerPhp from '../../public/api/evolution-worker.php?raw';
 import trackClickPhp from '../../public/api/track-click.php?raw';
 import migrationSql from '../../supabase/migrations/20261205_whatsapp_evolution_campaigns.sql?raw';
@@ -45,6 +46,8 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
       });
       expect(msg).toContain('FamiCash');
       expect(msg).toContain('Versão Grátis');
+      expect(msg).toContain('PARAR');
+      expect(msg).not.toContain('responda SAIR');
       expect(msg).toContain(`https://famicash.lynxems.com.br/r/code${i}`);
       expect(msg.length).toBeLessThanOrEqual(420);
       generated.add(msg);
@@ -93,6 +96,11 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     expect(evolutionWorkerPhp).toContain('updatedCampaigns');
     expect(evolutionWorkerPhp).toContain('dailyLimitReached');
     expect(evolutionWorkerPhp).toContain('outsideBusinessHours');
+    expect(evolutionWebhookPhp).toContain('EVOLUTION_CRON_TOKEN');
+    expect(evolutionWebhookPhp).toContain("'parar'");
+    expect(evolutionWebhookPhp).toContain('opted_out');
+    expect(evolutionWebhookPhp).not.toContain('sendText');
+    expect(evolutionWebhookPhp).not.toContain('sendMedia');
     expect(trackClickPhp).toContain('whatsapp');
     expect(htaccessRaw).toContain('evolution-common');
     expect(htaccessRaw).toContain('track-click.php?code=$1');

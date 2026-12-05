@@ -131,7 +131,7 @@ export function buildUniqueWhatsAppMessage(params: {
 
   let msg = `${g}\n\n${b}\n\n${f}\n${params.trackingUrl}`;
   if (params.includeOptOutFooter !== false) {
-    msg += '\n\n_Se não quiser receber avisos, responda SAIR._';
+    msg += '\n\n_Se não quiser receber avisos, responda PARAR._';
   }
   return msg;
 }

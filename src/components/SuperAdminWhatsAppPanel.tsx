@@ -1234,7 +1234,7 @@ export function SuperAdminWhatsAppPanel() {
                 onChange={(e) => setIncludeOptOutFooter(e.target.checked)}
                 className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
               />
-              <span>Incluir opção discreta de descadastro LGPD (&quot;responda SAIR&quot;)</span>
+              <span>Incluir opção discreta de descadastro LGPD (&quot;responda PARAR&quot;)</span>
             </label>
 
             <button
