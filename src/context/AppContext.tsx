@@ -40,7 +40,7 @@ import type {
 import { deterministicExternalId, type ParsedStatementEntry } from '../lib/bankStatement';
 
 export type AppMode = 'supabase' | 'demo';
-export type NavTab = 'home' | 'ledger' | 'goals' | 'family';
+export type NavTab = 'home' | 'ledger' | 'goals' | 'family' | 'admin';
 
 export type ReceiptEditAction =
   | { action: 'replace'; dataUrl: string; groupId: string | null; oldReceiptPath?: string | null }
@@ -141,6 +141,7 @@ interface AppContextValue {
   switchDemoProfile: (userId: string) => Promise<void>;
   resetDemo: () => Promise<void>;
   refreshAuditLogs: () => Promise<void>;
+  refreshSuperAdminData: () => Promise<void>;
 
   // Data operations
   refreshWorkspaceData: () => Promise<void>;
@@ -570,9 +571,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshWorkspaceData();
   }, [user, workspace, period, refreshWorkspaceData]);
 
-  // Lazy-load audit history only when user opens the Perfil / Grupo tab
+  // Lazy-load audit history only when user opens the Perfil / Grupo or Super Admin tab
   useEffect(() => {
-    if (!user || activeTab !== 'family') return;
+    if (!user || (activeTab !== 'family' && activeTab !== 'admin')) return;
     refreshAuditLogs();
   }, [user, activeTab, workspace, refreshAuditLogs]);
 
@@ -786,6 +787,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       : await service.getUserGroups(user.id);
     setGroups(updatedGroups);
   }, [user, isSuperAdmin, service]);
+
+  const refreshSuperAdminData = useCallback(async () => {
+    if (!user || !isSuperAdmin) return;
+    const [loadedProfiles, loadedGroups] = await Promise.all([
+      service.getAllProfilesForSuperAdmin(),
+      service.getAllGroupsForSuperAdmin(user.id),
+    ]);
+    setAllProfiles(loadedProfiles);
+    setGroups(loadedGroups);
+    await refreshAuditLogs();
+  }, [user, isSuperAdmin, service, refreshAuditLogs]);
 
   const updateUserAccessBySuperAdmin = useCallback(
     async (targetUserId: string, access: UserAccessUpdate) => {
@@ -1631,6 +1643,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     switchDemoProfile,
     resetDemo,
     refreshAuditLogs,
+    refreshSuperAdminData,
     refreshWorkspaceData,
     refreshProfile,
     refreshGroups,

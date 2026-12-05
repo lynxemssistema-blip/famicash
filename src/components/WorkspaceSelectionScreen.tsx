@@ -1,4 +1,4 @@
-import { ArrowRight, KeyRound, Lock, LogOut, Plus, ShieldCheck, Users, Wallet } from 'lucide-react';
+import { ArrowRight, Crown, KeyRound, Lock, LogOut, Plus, ShieldCheck, Users, Wallet } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency } from '../lib/format';
 import { Avatar } from './Avatar';
@@ -11,9 +11,12 @@ export function WorkspaceSelectionScreen({ onOpenSpaceAction }: WorkspaceSelecti
   const {
     profile,
     user,
+    isSuperAdmin,
+    allProfiles,
     personalAccounts,
     sharedGroups,
     confirmWorkspaceSelection,
+    setActiveTab,
     signOut,
   } = useApp();
 
@@ -53,6 +56,34 @@ export function WorkspaceSelectionScreen({ onOpenSpaceAction }: WorkspaceSelecti
             Escolha qual <strong>conta individual</strong> ou <strong>grupo compartilhado</strong> deseja abrir. Os dados entre eles são 100% separados.
           </p>
         </div>
+
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('admin');
+              confirmWorkspaceSelection({ type: 'personal' });
+            }}
+            className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 shadow-md text-left transition-all active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-11 h-11 rounded-2xl bg-slate-950 text-amber-300 flex items-center justify-center shrink-0">
+                <Crown className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold truncate">
+                  Painel Super Admin (Controle Total)
+                </p>
+                <p className="text-[11px] font-semibold text-slate-900/80 truncate">
+                  {allProfiles.length} usuários • {sharedGroups.length} grupos — prazos grátis e Asaas
+                </p>
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </button>
+        )}
 
         {/* Section 1: Private Accounts */}
         <section className="space-y-2.5">

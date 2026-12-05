@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Landmark,
   Loader2,
   Lock,
   LogOut,
@@ -31,42 +30,16 @@ import {
 import { compressAvatarImage } from '../lib/imageCompress';
 import {
   getGroupPlanTierLabel,
-  getGroupTierDefaultMaxMembers,
   GROUP_ANNUAL_DISCOUNT_PERCENT,
   PRO_ANNUAL_DISCOUNT_PERCENT,
   PRO_MONTHLY_PRICE,
   PRO_YEARLY_PRICE,
 } from '../lib/plans';
-import { syncAsaasReceivedPayments, type AsaasSyncResult } from '../services/asaasService';
 import { getDemoUsers } from '../services/demoService';
-import type { BillingPlanKey, GroupPlanTier, PlanStatus, PlanTier } from '../types/database';
+import type { BillingPlanKey } from '../types/database';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
 import { CategoryManagerPanel } from './CategoryManagerPanel';
-
-function addDaysToDateInput(days: number): string {
-  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  return dt.toISOString().slice(0, 10);
-}
-
-function isoToDateInput(iso: string | null | undefined): string {
-  if (!iso) return '';
-  return iso.slice(0, 10);
-}
-
-function dateInputToEndIso(dateStr: string): string | null {
-  const clean = dateStr.trim();
-  if (!clean) return null;
-  return `${clean}T23:59:59.000Z`;
-}
-
-const ADMIN_PERIOD_PRESETS = [
-  { label: '+30d', days: 30 },
-  { label: '+90d', days: 90 },
-  { label: '+6m', days: 180 },
-  { label: '+1 ano', days: 365 },
-  { label: '+2 anos', days: 730 },
-] as const;
 
 interface FamilyProfileViewProps {
   onOpenGroupAction: (mode?: 'personal' | 'create' | 'join') => void;
@@ -96,15 +69,13 @@ export function FamilyProfileView({
     setWorkspaceToPersonal,
     setWorkspaceToGroup,
     openWorkspaceSelection,
+    setActiveTab,
     updateProfile,
     completePasswordChange,
     updateGroupBudget,
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
     removeGroupMember,
-    updateUserAccessBySuperAdmin,
-    updateGroupAccessBySuperAdmin,
-    refreshWorkspaceData,
     switchDemoProfile,
     resetDemo,
     signOut,
@@ -127,23 +98,6 @@ export function FamilyProfileView({
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
-  const [syncingAsaas, setSyncingAsaas] = useState(false);
-  const [onlyFamicashGroupSync, setOnlyFamicashGroupSync] = useState(true);
-  const [lastAsaasSync, setLastAsaasSync] = useState<AsaasSyncResult | null>(null);
-  const [adminTab, setAdminTab] = useState<'users' | 'groups'>('users');
-  const [adminSearch, setAdminSearch] = useState('');
-  const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [userDraftTier, setUserDraftTier] = useState<PlanTier>('free');
-  const [userDraftStatus, setUserDraftStatus] = useState<PlanStatus>('active');
-  const [userDraftExpires, setUserDraftExpires] = useState('');
-  const [savingUserAccessId, setSavingUserAccessId] = useState<string | null>(null);
-
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [groupDraftTier, setGroupDraftTier] = useState<GroupPlanTier>('free');
-  const [groupDraftStatus, setGroupDraftStatus] = useState<PlanStatus>('active');
-  const [groupDraftMaxMembers, setGroupDraftMaxMembers] = useState<number>(2);
-  const [groupDraftExpires, setGroupDraftExpires] = useState('');
-  const [savingGroupAccessId, setSavingGroupAccessId] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
@@ -241,92 +195,6 @@ export function FamilyProfileView({
       );
     } finally {
       setSavingAvatar(false);
-    }
-  }
-
-  async function handleSyncAsaas() {
-    if (mode === 'demo') {
-      showToast('Sincronização real com Asaas disponível no ambiente logado.', 'info');
-      return;
-    }
-    setSyncingAsaas(true);
-    try {
-      const targetGroupId = workspace.type === 'group' ? workspace.group.id : null;
-      const res = await syncAsaasReceivedPayments({
-        onlyFamicashGroup: onlyFamicashGroupSync,
-        targetGroupId,
-      });
-      setLastAsaasSync(res);
-      await refreshWorkspaceData();
-      showToast(
-        res.importedCount > 0
-          ? `${res.importedCount} recebimento(s) importado(s) do Asaas (${formatCurrency(res.totalImportedAmount)})!`
-          : 'Tudo em dia! Nenhum recebimento novo para importar.'
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao sincronizar recebimentos do Asaas.',
-        'error'
-      );
-    } finally {
-      setSyncingAsaas(false);
-    }
-  }
-
-  function openUserAccessEditor(targetProfile: (typeof allProfiles)[number]) {
-    if (editingUserId === targetProfile.id) {
-      setEditingUserId(null);
-      return;
-    }
-    setEditingUserId(targetProfile.id);
-    setUserDraftTier(targetProfile.plan_tier ?? 'free');
-    setUserDraftStatus(targetProfile.plan_status ?? 'active');
-    setUserDraftExpires(isoToDateInput(targetProfile.plan_expires_at));
-  }
-
-  async function handleSaveUserAccess(targetUserId: string) {
-    setSavingUserAccessId(targetUserId);
-    try {
-      await updateUserAccessBySuperAdmin(targetUserId, {
-        plan_tier: userDraftTier,
-        plan_status: userDraftStatus,
-        plan_expires_at: dateInputToEndIso(userDraftExpires),
-      });
-      setEditingUserId(null);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao atualizar acesso do usuário.', 'error');
-    } finally {
-      setSavingUserAccessId(null);
-    }
-  }
-
-  function openGroupAccessEditor(targetGroup: (typeof sharedGroups)[number]['group']) {
-    if (editingGroupId === targetGroup.id) {
-      setEditingGroupId(null);
-      return;
-    }
-    setEditingGroupId(targetGroup.id);
-    const tier = targetGroup.plan_tier ?? 'free';
-    setGroupDraftTier(tier);
-    setGroupDraftStatus(targetGroup.plan_status ?? 'active');
-    setGroupDraftMaxMembers(targetGroup.max_members ?? getGroupTierDefaultMaxMembers(tier));
-    setGroupDraftExpires(isoToDateInput(targetGroup.plan_expires_at));
-  }
-
-  async function handleSaveGroupAccess(groupId: string) {
-    setSavingGroupAccessId(groupId);
-    try {
-      await updateGroupAccessBySuperAdmin(groupId, {
-        plan_tier: groupDraftTier,
-        plan_status: groupDraftStatus,
-        max_members: Math.max(1, Number(groupDraftMaxMembers) || 2),
-        plan_expires_at: dateInputToEndIso(groupDraftExpires),
-      });
-      setEditingGroupId(null);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao atualizar pacote do grupo.', 'error');
-    } finally {
-      setSavingGroupAccessId(null);
     }
   }
 
@@ -924,14 +792,14 @@ export function FamilyProfileView({
         </div>
       </section>
 
-      {/* SUPER ADMIN GLOBAL OVERVIEW */}
+      {/* SUPER ADMIN DEDICATED PAGE SHORTCUT */}
       {isSuperAdmin && (
         <section className="bg-amber-50 border border-amber-200 rounded-3xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Crown className="w-4 h-4 text-amber-600" />
               <h3 className="text-xs font-extrabold text-amber-950 uppercase tracking-wider">
-                Painel Super Admin (Controle Total)
+                Página do Super Admin
               </h3>
             </div>
             <span className="text-[11px] font-bold text-amber-800">
@@ -939,371 +807,16 @@ export function FamilyProfileView({
             </span>
           </div>
           <p className="text-xs text-amber-900/80 leading-relaxed">
-            Gerencie qualquer usuário e grupo manualmente: libere acesso grátis por períodos longos, defina validade personalizada, status ou altere pacotes de capacidade.
+            Gerencie usuários, libere prazos grátis ou Pro, configure pacotes de grupos e sincronize
+            recebimentos do Asaas em uma tela exclusiva.
           </p>
-
-          {/* Asaas Integration & Income Sync Box */}
-          <div className="bg-white rounded-2xl border border-amber-200/90 p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Landmark className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-900">
-                  Integração Asaas (Grupo: famicash)
-                </span>
-              </div>
-              {lastAsaasSync?.balance !== null && lastAsaasSync?.balance !== undefined && (
-                <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
-                  Saldo Asaas: {formatCurrency(lastAsaasSync.balance)}
-                </span>
-              )}
-            </div>
-
-            <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={onlyFamicashGroupSync}
-                onChange={(e) => setOnlyFamicashGroupSync(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span>Importar somente clientes do grupo &quot;famicash&quot;</span>
-            </label>
-
-            <button
-              type="button"
-              disabled={syncingAsaas}
-              onClick={handleSyncAsaas}
-              className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingAsaas ? 'animate-spin' : ''}`} />
-              <span>
-                {syncingAsaas
-                  ? 'Sincronizando recebimentos Asaas...'
-                  : 'Sincronizar Recebimentos Asaas como Receitas'}
-              </span>
-            </button>
-
-            {lastAsaasSync && (
-              <p className="text-[11px] text-slate-600">
-                Verificados: <strong>{lastAsaasSync.checkedCount}</strong> • Novos lançados:{' '}
-                <strong className="text-emerald-700">{lastAsaasSync.importedCount}</strong> (
-                {formatCurrency(lastAsaasSync.totalImportedAmount)})
-              </p>
-            )}
-          </div>
-
-          {/* Sub-tabs: Usuários vs Grupos + Search */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 bg-amber-100/80 p-1 rounded-xl text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setAdminTab('users')}
-                className={`py-1.5 rounded-lg transition-all ${
-                  adminTab === 'users'
-                    ? 'bg-white text-amber-950 shadow-xs'
-                    : 'text-amber-800 hover:text-amber-950'
-                }`}
-              >
-                Usuários ({allProfiles.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminTab('groups')}
-                className={`py-1.5 rounded-lg transition-all ${
-                  adminTab === 'groups'
-                    ? 'bg-white text-amber-950 shadow-xs'
-                    : 'text-amber-800 hover:text-amber-950'
-                }`}
-              >
-                Grupos ({sharedGroups.length})
-              </button>
-            </div>
-
-            <input
-              type="search"
-              value={adminSearch}
-              onChange={(e) => setAdminSearch(e.target.value)}
-              placeholder={
-                adminTab === 'users' ? 'Buscar usuário por nome ou e-mail...' : 'Buscar grupo ou código...'
-              }
-              className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
-            />
-          </div>
-
-          {adminTab === 'users' ? (
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-0.5">
-              {allProfiles
-                .filter((p) => {
-                  const q = adminSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    (p.full_name || '').toLowerCase().includes(q) ||
-                    (p.email || '').toLowerCase().includes(q)
-                  );
-                })
-                .map((p) => {
-                  const isEditing = editingUserId === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      className="bg-white border border-amber-200/80 rounded-2xl p-3 text-xs space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-900 truncate">
-                            {p.full_name || p.email}
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">{p.email}</p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Plano: <strong>{p.plan_tier === 'pro' ? 'Pro' : 'Grátis'}</strong> •
-                            Status: <strong>{p.plan_status ?? 'active'}</strong>
-                            {p.plan_expires_at
-                              ? ` • Até ${formatDateBR(p.plan_expires_at)}`
-                              : ' • Sem vencimento'}
-                          </p>
-                        </div>
-                        {p.is_super_admin ? (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
-                            Super Admin
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openUserAccessEditor(p)}
-                            className="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold shrink-0"
-                          >
-                            {isEditing ? 'Fechar' : 'Gerenciar acesso'}
-                          </button>
-                        )}
-                      </div>
-
-                      {isEditing && !p.is_super_admin && (
-                        <div className="border-t border-amber-100 pt-2.5 space-y-2.5">
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                Plano
-                              </label>
-                              <select
-                                value={userDraftTier}
-                                onChange={(e) => setUserDraftTier(e.target.value as PlanTier)}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                              >
-                                <option value="free">Grátis</option>
-                                <option value="pro">Pro (Cortesia / Pago)</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                Status
-                              </label>
-                              <select
-                                value={userDraftStatus}
-                                onChange={(e) => setUserDraftStatus(e.target.value as PlanStatus)}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                              >
-                                <option value="active">Ativo</option>
-                                <option value="pending">Pendente</option>
-                                <option value="past_due">Em atraso</option>
-                                <option value="canceled">Cancelado</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="text-[10px] font-bold text-slate-500">
-                                Validade / Período grátis ou Pro
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => setUserDraftExpires('')}
-                                className="text-[10px] font-bold text-emerald-700 hover:underline"
-                              >
-                                Sem vencimento (Vitalício)
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {ADMIN_PERIOD_PRESETS.map((preset) => (
-                                <button
-                                  key={preset.label}
-                                  type="button"
-                                  onClick={() => setUserDraftExpires(addDaysToDateInput(preset.days))}
-                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 text-[10px] font-bold text-slate-700"
-                                >
-                                  {preset.label}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              type="date"
-                              value={userDraftExpires}
-                              onChange={(e) => setUserDraftExpires(e.target.value)}
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled={savingUserAccessId === p.id}
-                            onClick={() => handleSaveUserAccess(p.id)}
-                            className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold"
-                          >
-                            {savingUserAccessId === p.id ? 'Salvando...' : 'Salvar acesso do usuário'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-96 overflow-y-auto pr-0.5">
-              {sharedGroups
-                .filter((item) => {
-                  const q = adminSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    item.group.name.toLowerCase().includes(q) ||
-                    item.group.invite_code.toLowerCase().includes(q)
-                  );
-                })
-                .map(({ group }) => {
-                  const isEditing = editingGroupId === group.id;
-                  return (
-                    <div
-                      key={group.id}
-                      className="bg-white border border-amber-200/80 rounded-2xl p-3 text-xs space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-900 truncate">{group.name}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {getGroupPlanTierLabel(group.plan_tier)} • Até{' '}
-                            {group.max_members ?? 2} pessoas • Cód. {group.invite_code}
-                          </p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Status: <strong>{group.plan_status ?? 'active'}</strong>
-                            {group.plan_expires_at
-                              ? ` • Até ${formatDateBR(group.plan_expires_at)}`
-                              : ' • Sem vencimento'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openGroupAccessEditor(group)}
-                          className="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold shrink-0"
-                        >
-                          {isEditing ? 'Fechar' : 'Gerenciar pacote'}
-                        </button>
-                      </div>
-
-                      {isEditing && (
-                        <div className="border-t border-amber-100 pt-2.5 space-y-2.5">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                Pacote do grupo
-                              </label>
-                              <select
-                                value={groupDraftTier}
-                                onChange={(e) => {
-                                  const nextTier = e.target.value as GroupPlanTier;
-                                  setGroupDraftTier(nextTier);
-                                  setGroupDraftMaxMembers(getGroupTierDefaultMaxMembers(nextTier));
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                              >
-                                <option value="free">Grátis (até 2p)</option>
-                                <option value="group_2">Pacote 2 Pessoas</option>
-                                <option value="group_5">Pacote 5 Pessoas</option>
-                                <option value="group_15">Amigos 15 Pessoas</option>
-                                <option value="group_50">Amigos 50 Pessoas</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                Máx. pessoas
-                              </label>
-                              <input
-                                type="number"
-                                min={1}
-                                max={500}
-                                value={groupDraftMaxMembers}
-                                onChange={(e) =>
-                                  setGroupDraftMaxMembers(Math.max(1, Number(e.target.value) || 2))
-                                }
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs tabular-nums"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                                Status
-                              </label>
-                              <select
-                                value={groupDraftStatus}
-                                onChange={(e) => setGroupDraftStatus(e.target.value as PlanStatus)}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                              >
-                                <option value="active">Ativo</option>
-                                <option value="pending">Pendente</option>
-                                <option value="past_due">Em atraso</option>
-                                <option value="canceled">Cancelado</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="text-[10px] font-bold text-slate-500">
-                                Validade liberada para o grupo
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => setGroupDraftExpires('')}
-                                className="text-[10px] font-bold text-emerald-700 hover:underline"
-                              >
-                                Sem vencimento (Vitalício)
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {ADMIN_PERIOD_PRESETS.map((preset) => (
-                                <button
-                                  key={preset.label}
-                                  type="button"
-                                  onClick={() =>
-                                    setGroupDraftExpires(addDaysToDateInput(preset.days))
-                                  }
-                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 text-[10px] font-bold text-slate-700"
-                                >
-                                  {preset.label}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              type="date"
-                              value={groupDraftExpires}
-                              onChange={(e) => setGroupDraftExpires(e.target.value)}
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled={savingGroupAccessId === group.id}
-                            onClick={() => handleSaveGroupAccess(group.id)}
-                            className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold"
-                          >
-                            {savingGroupAccessId === group.id
-                              ? 'Salvando...'
-                              : 'Salvar acesso do grupo'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('admin')}
+            className="w-full py-3 px-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition-colors shadow-xs"
+          >
+            Abrir Página do Super Admin &rarr;
+          </button>
         </section>
       )}
 

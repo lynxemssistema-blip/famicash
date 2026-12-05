@@ -18,6 +18,7 @@ import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
 import { SubscriptionModal } from './components/SubscriptionModal';
+import { SuperAdminView } from './components/SuperAdminView';
 import { Toast } from './components/Toast';
 import { WorkspaceSelectionScreen } from './components/WorkspaceSelectionScreen';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
@@ -33,8 +34,15 @@ import type {
 } from './types/database';
 
 function AppShell() {
-  const { user, isInitializing, mustChangePassword, needsWorkspaceSelection, activeTab, isPro } =
-    useApp();
+  const {
+    user,
+    isInitializing,
+    mustChangePassword,
+    needsWorkspaceSelection,
+    activeTab,
+    isPro,
+    isSuperAdmin,
+  } = useApp();
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
@@ -269,6 +277,7 @@ function AppShell() {
             onOpenSubscription={(plan, groupId) => openSubscription(plan, null, groupId ?? null)}
           />
         )}
+        {activeTab === 'admin' && isSuperAdmin && <SuperAdminView />}
       </main>
 
       <BottomNav onOpenQuickAdd={openNewTx} />
