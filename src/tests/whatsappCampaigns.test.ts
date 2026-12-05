@@ -13,6 +13,14 @@ import {
   MIN_WA_DELAY_SECONDS,
   randomDelaySeconds,
 } from '../lib/whatsappCampaigns';
+import {
+  formatDateTimeBR,
+  isoToDateBRInput,
+  maskDateBR,
+  maskTimeBR,
+  parseDateBRToEndIso,
+  parseDateTimeBRToIso,
+} from '../lib/format';
 
 describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => {
   it('generates varied, concise FamiCash + Versão Grátis messages for every recipient', () => {
@@ -65,5 +73,28 @@ describe('WhatsApp Evolution campaigns, 0.3-2.3m pacing and monthly cap', () => 
     expect(trackClickPhp).toContain('whatsapp');
     expect(htaccessRaw).toContain('evolution-common');
     expect(htaccessRaw).toContain('track-click.php?code=$1');
+  });
+
+  it('enforces Brazilian DD/MM/AAAA dates and 24h HH:MM times cleanly', () => {
+    expect(maskDateBR('0512')).toBe('05/12');
+    expect(maskDateBR('05122026')).toBe('05/12/2026');
+    expect(maskTimeBR('1845')).toBe('18:45');
+    expect(isoToDateBRInput('2026-12-05T23:59:59.000Z')).toBe('05/12/2026');
+    expect(isoToDateBRInput(null)).toBe('');
+
+    expect(parseDateBRToEndIso('05/12/2026')).toBe('2026-12-05T23:59:59.000Z');
+    expect(parseDateBRToEndIso('')).toBeNull();
+    expect(() => parseDateBRToEndIso('31/02/2026')).toThrow();
+
+    const iso = parseDateTimeBRToIso('05/12/2026', '18:45');
+    const parsed = new Date(iso);
+    expect(parsed.getFullYear()).toBe(2026);
+    expect(parsed.getMonth()).toBe(11);
+    expect(parsed.getDate()).toBe(5);
+    expect(parsed.getHours()).toBe(18);
+    expect(parsed.getMinutes()).toBe(45);
+    expect(formatDateTimeBR(iso)).toBe('05/12/2026 18:45');
+
+    expect(() => parseDateTimeBRToIso('05/12/2026', '25:99')).toThrow();
   });
 });

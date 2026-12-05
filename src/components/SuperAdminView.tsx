@@ -11,7 +11,14 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatCurrency, formatDateBR } from '../lib/format';
+import {
+  formatCurrency,
+  formatDateBR,
+  formatDateToBRInput,
+  isoToDateBRInput,
+  maskDateBR,
+  parseDateBRToEndIso,
+} from '../lib/format';
 import { getGroupPlanTierLabel, getGroupTierDefaultMaxMembers } from '../lib/plans';
 import { syncAsaasReceivedPayments, type AsaasSyncResult } from '../services/asaasService';
 import type { GroupPlanTier, PlanStatus, PlanTier } from '../types/database';
@@ -30,19 +37,7 @@ const ADMIN_PERIOD_PRESETS = [
 ] as const;
 
 function addDaysToDateInput(days: number): string {
-  const dt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  return dt.toISOString().slice(0, 10);
-}
-
-function isoToDateInput(iso: string | null | undefined): string {
-  if (!iso) return '';
-  return iso.slice(0, 10);
-}
-
-function dateInputToEndIso(dateStr: string): string | null {
-  const clean = dateStr.trim();
-  if (!clean) return null;
-  return `${clean}T23:59:59.000Z`;
+  return formatDateToBRInput(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
 }
 
 export function SuperAdminView() {
@@ -108,7 +103,7 @@ export function SuperAdminView() {
     setEditingUserId(targetProfile.id);
     setUserDraftTier(targetProfile.plan_tier ?? 'free');
     setUserDraftStatus(targetProfile.plan_status ?? 'active');
-    setUserDraftExpires(isoToDateInput(targetProfile.plan_expires_at));
+    setUserDraftExpires(isoToDateBRInput(targetProfile.plan_expires_at));
   }
 
   async function handleSaveUserAccess(targetUserId: string) {
@@ -117,7 +112,7 @@ export function SuperAdminView() {
       await updateUserAccessBySuperAdmin(targetUserId, {
         plan_tier: userDraftTier,
         plan_status: userDraftStatus,
-        plan_expires_at: dateInputToEndIso(userDraftExpires),
+        plan_expires_at: parseDateBRToEndIso(userDraftExpires),
       });
       setEditingUserId(null);
     } catch (err) {
@@ -137,7 +132,7 @@ export function SuperAdminView() {
     setGroupDraftTier(tier);
     setGroupDraftStatus(targetGroup.plan_status ?? 'active');
     setGroupDraftMaxMembers(targetGroup.max_members ?? getGroupTierDefaultMaxMembers(tier));
-    setGroupDraftExpires(isoToDateInput(targetGroup.plan_expires_at));
+    setGroupDraftExpires(isoToDateBRInput(targetGroup.plan_expires_at));
   }
 
   async function handleSaveGroupAccess(groupId: string) {
@@ -147,7 +142,7 @@ export function SuperAdminView() {
         plan_tier: groupDraftTier,
         plan_status: groupDraftStatus,
         max_members: Math.max(1, Number(groupDraftMaxMembers) || 2),
-        plan_expires_at: dateInputToEndIso(groupDraftExpires),
+        plan_expires_at: parseDateBRToEndIso(groupDraftExpires),
       });
       setEditingGroupId(null);
     } catch (err) {
@@ -487,10 +482,13 @@ export function SuperAdminView() {
                             ))}
                           </div>
                           <input
-                            type="date"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={10}
+                            placeholder="DD/MM/AAAA (vazio = vitalício)"
                             value={userDraftExpires}
-                            onChange={(e) => setUserDraftExpires(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                            onChange={(e) => setUserDraftExpires(maskDateBR(e.target.value))}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs tabular-nums"
                           />
                         </div>
 
@@ -659,10 +657,13 @@ export function SuperAdminView() {
                             ))}
                           </div>
                           <input
-                            type="date"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={10}
+                            placeholder="DD/MM/AAAA (vazio = vitalício)"
                             value={groupDraftExpires}
-                            onChange={(e) => setGroupDraftExpires(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                            onChange={(e) => setGroupDraftExpires(maskDateBR(e.target.value))}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs tabular-nums"
                           />
                         </div>
 

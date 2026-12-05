@@ -22,7 +22,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatDateBR } from '../lib/format';
+import {
+  formatDateTimeBR,
+  formatDateToBRInput,
+  formatTimeToBRInput,
+  maskDateBR,
+  maskTimeBR,
+  parseDateTimeBRToIso,
+} from '../lib/format';
 import {
   buildUniqueWhatsAppMessage,
   FAMICASH_CREATIVES,
@@ -75,18 +82,22 @@ export function SuperAdminWhatsAppPanel() {
 
   // Campaign scheduler form
   const [campaignName, setCampaignName] = useState(
-    () => `Convite FamiCash ${new Date().toLocaleDateString('pt-BR')}`
+    () => `Convite FamiCash ${formatDateToBRInput(new Date())}`
   );
   const [sendInstance, setSendInstance] = useState('origin');
   const [selectedCreativePath, setSelectedCreativePath] = useState(FAMICASH_CREATIVES[1].path);
   const [customCreativeUrl, setCustomCreativeUrl] = useState('');
-  const [scheduledAtInput, setScheduledAtInput] = useState(() => {
-    const dt = new Date(Date.now() + 60_000);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(
-      dt.getHours()
-    )}:${pad(dt.getMinutes())}`;
-  });
+  const [scheduledDateBR, setScheduledDateBR] = useState(() =>
+    formatDateToBRInput(new Date(Date.now() + 60_000))
+  );
+  const [scheduledTimeBR, setScheduledTimeBR] = useState(() =>
+    formatTimeToBRInput(new Date(Date.now() + 60_000))
+  );
+
+  function applySchedulePreset(dt: Date) {
+    setScheduledDateBR(formatDateToBRInput(dt));
+    setScheduledTimeBR(formatTimeToBRInput(dt));
+  }
   const [includeOptOutFooter, setIncludeOptOutFooter] = useState(true);
   const [previewSeed, setPreviewSeed] = useState(1);
 
@@ -288,12 +299,13 @@ export function SuperAdminWhatsAppPanel() {
     }
     setCreatingCampaign(true);
     try {
+      const scheduledAtIso = parseDateTimeBRToIso(scheduledDateBR, scheduledTimeBR);
       const res = await createWhatsAppCampaign({
         name: campaignName.trim() || 'Campanha FamiCash',
         sendInstance: sendInstance === 'origin' ? '' : sendInstance,
         creativePath: customCreativeUrl.trim() ? '' : selectedCreativePath,
         customCreativeUrl: customCreativeUrl.trim(),
-        scheduledAt: scheduledAtInput ? new Date(scheduledAtInput).toISOString() : undefined,
+        scheduledAt: scheduledAtIso,
         minDelaySeconds: minDelaySec,
         maxDelaySeconds: maxDelaySec,
         includeOptOutFooter,
@@ -816,18 +828,76 @@ export function SuperAdminWhatsAppPanel() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-3 sm:col-span-1">
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                  Início programado
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[10px] font-bold text-slate-500">
+                  Início programado (padrão Brasil)
                 </label>
-                <input
-                  type="datetime-local"
-                  value={scheduledAtInput}
-                  onChange={(e) => setScheduledAtInput(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
-                />
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => applySchedulePreset(new Date(Date.now() + 60_000))}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-emerald-100 text-[10px] font-bold text-slate-700"
+                  >
+                    Agora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySchedulePreset(new Date(Date.now() + 10 * 60_000))}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-emerald-100 text-[10px] font-bold text-slate-700"
+                  >
+                    +10 min
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tomorrow = new Date();
+                      tomorrow.setDate(tomorrow.getDate() + 1);
+                      tomorrow.setHours(9, 0, 0, 0);
+                      applySchedulePreset(tomorrow);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-emerald-100 text-[10px] font-bold text-slate-700"
+                  >
+                    Amanhã 09:00
+                  </button>
+                </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                    Data (DD/MM/AAAA)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="DD/MM/AAAA"
+                    value={scheduledDateBR}
+                    onChange={(e) => setScheduledDateBR(maskDateBR(e.target.value))}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                    Hora (HH:MM • 24h)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    placeholder="HH:MM"
+                    value={scheduledTimeBR}
+                    onChange={(e) => setScheduledTimeBR(maskTimeBR(e.target.value))}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 mb-1">
                   Mín. (seg) • 0,3m
@@ -838,7 +908,7 @@ export function SuperAdminWhatsAppPanel() {
                   max={300}
                   value={minDelaySec}
                   onChange={(e) => setMinDelaySec(Math.max(18, Number(e.target.value) || 18))}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
                 />
               </div>
               <div>
@@ -853,7 +923,7 @@ export function SuperAdminWhatsAppPanel() {
                   onChange={(e) =>
                     setMaxDelaySec(Math.max(minDelaySec, Number(e.target.value) || 138))
                   }
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs tabular-nums"
                 />
               </div>
             </div>
@@ -1148,9 +1218,9 @@ export function SuperAdminWhatsAppPanel() {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
                     <span>
                       {d.sent_at
-                        ? `Enviado ${formatDateBR(d.sent_at)}`
-                        : `Previsto ${new Date(d.scheduled_for).toLocaleString('pt-BR')}`}
-                      {d.first_clicked_at ? ` • 1º clique ${formatDateBR(d.first_clicked_at)}` : ''}
+                        ? `Enviado ${formatDateTimeBR(d.sent_at)}`
+                        : `Previsto ${formatDateTimeBR(d.scheduled_for)}`}
+                      {d.first_clicked_at ? ` • 1º clique ${formatDateTimeBR(d.first_clicked_at)}` : ''}
                     </span>
                     {d.registered_user && (
                       <span className="font-bold text-slate-700">

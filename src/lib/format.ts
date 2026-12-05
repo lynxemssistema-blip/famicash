@@ -64,6 +64,94 @@ export function formatDateBR(isoDate: string | null | undefined): string {
   return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
 }
 
+export function maskDateBR(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+export function maskTimeBR(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
+export function formatDateToBRInput(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = String(date.getFullYear());
+  return `${day}/${month}/${year}`;
+}
+
+export function formatTimeToBRInput(date: Date): string {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function isoToDateBRInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const datePart = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return '';
+  return formatDateBR(datePart);
+}
+
+function parseDateBRParts(
+  dateBR: string
+): { year: number; month: number; day: number; dayStr: string; monthStr: string; yearStr: string } | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dateBR.trim());
+  if (!match) return null;
+  const [, dayStr, monthStr, yearStr] = match;
+  const day = Number(dayStr);
+  const month = Number(monthStr);
+  const year = Number(yearStr);
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day, dayStr, monthStr, yearStr };
+}
+
+export function parseDateBRToEndIso(dateBR: string): string | null {
+  const clean = dateBR.trim();
+  if (!clean) return null;
+  const parts = parseDateBRParts(clean);
+  if (!parts) {
+    throw new Error('Informe uma data válida no padrão Brasil (DD/MM/AAAA).');
+  }
+  return `${parts.yearStr}-${parts.monthStr}-${parts.dayStr}T23:59:59.000Z`;
+}
+
+export function parseDateTimeBRToIso(dateBR: string, timeBR: string): string {
+  const dateParts = parseDateBRParts(dateBR);
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeBR.trim());
+  const hours = timeMatch ? Number(timeMatch[1]) : -1;
+  const minutes = timeMatch ? Number(timeMatch[2]) : -1;
+  if (!dateParts || !timeMatch || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    throw new Error('Informe data e hora válidas no padrão Brasil (DD/MM/AAAA e HH:MM).');
+  }
+  const dt = new Date(dateParts.year, dateParts.month - 1, dateParts.day, hours, minutes, 0, 0);
+  if (Number.isNaN(dt.getTime())) {
+    throw new Error('Informe data e hora válidas no padrão Brasil (DD/MM/AAAA e HH:MM).');
+  }
+  return dt.toISOString();
+}
+
+export function formatDateTimeBR(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return `${formatDateToBRInput(dt)} ${formatTimeToBRInput(dt)}`;
+}
+
 export function getTodayISO(): string {
   const now = new Date();
   const year = now.getFullYear();
