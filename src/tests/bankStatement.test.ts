@@ -295,4 +295,16 @@ Data Lançamento;Data Contábil;Título;Descrição;Entrada(R$);Saída(R$);Saldo
     expect(decodeStatementBuffer(latinBytes.buffer)).toBe('Pão');
     expect(suggestCategoryForDescription('IFOOD *RESTAURANTE', 'expense', CATEGORIES)).toBe('c-food');
   });
+
+  it('guarantees unique external_id values when CSV rows repeat the same Identificador', () => {
+    const dupIdCsv = `Data,Valor,Identificador,Descrição
+10/05/2026,-45.00,DOC-999999,Tarifa pacote A
+10/05/2026,-12.50,DOC-999999,Tarifa pacote B
+10/05/2026,-45.00,DOC-999999,Tarifa pacote A`;
+
+    const parsed = parseCsvStatement(dupIdCsv, 'Banco', CATEGORIES, 'extrato-repetido.csv');
+    expect(parsed.entries).toHaveLength(3);
+    const uniqueIds = new Set(parsed.entries.map((e) => e.external_id));
+    expect(uniqueIds.size).toBe(3);
+  });
 });

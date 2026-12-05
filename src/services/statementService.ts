@@ -184,6 +184,7 @@ export async function parseStatementFile(params: {
     : '';
 
   const dupCountMap = new Map<string, number>();
+  const usedExternalIds = new Set<string>();
   let totalIncome = 0;
   let totalExpense = 0;
 
@@ -198,7 +199,15 @@ export async function parseStatementFile(params: {
     const occ = dupCountMap.get(baseKey) ?? 0;
     dupCountMap.set(baseKey, occ + 1);
 
-    const extId = deterministicExternalId(bankName, item.transaction_date, type, amount, desc, occ);
+    let extId = deterministicExternalId(bankName, item.transaction_date, type, amount, desc, occ);
+    if (usedExternalIds.has(extId)) {
+      let dupSuffix = 1;
+      while (usedExternalIds.has(`${extId}_dup${dupSuffix}`)) {
+        dupSuffix++;
+      }
+      extId = `${extId}_dup${dupSuffix}`;
+    }
+    usedExternalIds.add(extId);
     const catOk = categories.some((c) => c.id === item.category_id && c.type === type);
 
     return {

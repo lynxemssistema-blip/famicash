@@ -328,6 +328,7 @@ export function parseOfxStatement(
   const trnMatches = text.match(/<STMTTRN>[\s\S]*?(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>|$)/gi) ?? [];
   const entries: ParsedStatementEntry[] = [];
   const dupCountMap = new Map<string, number>();
+  const usedExternalIds = new Set<string>();
 
   let totalIncome = 0;
   let totalExpense = 0;
@@ -374,9 +375,17 @@ export function parseOfxStatement(
     const occ = dupCountMap.get(baseKey) ?? 0;
     dupCountMap.set(baseKey, occ + 1);
 
-    const externalId = fitId
+    let externalId = fitId
       ? `ofx_${normalizeText(normalizeBankName(detectedBank)).replace(/\s+/g, '_')}_${fitId}`
       : deterministicExternalId(detectedBank, dt, type, amount, description, occ);
+    if (usedExternalIds.has(externalId)) {
+      let dupSuffix = 1;
+      while (usedExternalIds.has(`${externalId}_dup${dupSuffix}`)) {
+        dupSuffix++;
+      }
+      externalId = `${externalId}_dup${dupSuffix}`;
+    }
+    usedExternalIds.add(externalId);
 
     entries.push({
       tempId: `entry-${i}-${externalId}`,
@@ -589,6 +598,7 @@ export function parseCsvStatement(
 
   const entries: ParsedStatementEntry[] = [];
   const dupCountMap = new Map<string, number>();
+  const usedExternalIds = new Set<string>();
 
   let totalIncome = 0;
   let totalExpense = 0;
@@ -700,10 +710,18 @@ export function parseCsvStatement(
     const occ = dupCountMap.get(baseKey) ?? 0;
     dupCountMap.set(baseKey, occ + 1);
 
-    const externalId =
+    let externalId =
       rawExt && rawExt.length >= 6
         ? `csv_${normalizeText(normalizeBankName(detectedBank)).replace(/\s+/g, '_')}_${rawExt}`
         : deterministicExternalId(detectedBank, dt, type, amount, description, occ);
+    if (usedExternalIds.has(externalId)) {
+      let dupSuffix = 1;
+      while (usedExternalIds.has(`${externalId}_dup${dupSuffix}`)) {
+        dupSuffix++;
+      }
+      externalId = `${externalId}_dup${dupSuffix}`;
+    }
+    usedExternalIds.add(externalId);
 
     entries.push({
       tempId: `csv-${i}-${externalId}`,

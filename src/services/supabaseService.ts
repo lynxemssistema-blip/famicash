@@ -87,8 +87,13 @@ function requireClient() {
 }
 
 function translateError(error: unknown, fallback = 'Ocorreu um erro inesperado.'): Error {
-  if (error instanceof Error) {
-    const msg = error.message || '';
+  if (error && typeof error === 'object') {
+    const errObj = error as { code?: string; message?: string };
+    const msg = errObj.message || '';
+    const code = errObj.code || '';
+    if (code === '23505' || msg.includes('duplicate key value')) {
+      return new Error('Alguns lançamentos já constam no banco de dados (duplicados).');
+    }
     if (msg.includes('Invalid login credentials')) {
       return new Error('E-mail ou senha incorretos.');
     }
@@ -682,23 +687,35 @@ export const supabaseService: DataService = {
     endDate: string
   ): Promise<TransactionWithRelations[]> {
     const client = requireClient();
-    let query = client
-      .from('transactions')
-      .select('*, author:profiles!transactions_user_id_fkey(*), category:categories(*)')
-      .gte('transaction_date', startDate)
-      .lte('transaction_date', endDate)
-      .order('transaction_date', { ascending: false })
-      .order('created_at', { ascending: false });
+    const pageSize = 1000;
+    const allRows: TransactionWithRelations[] = [];
+    let offset = 0;
 
-    if (groupId) {
-      query = query.eq('group_id', groupId);
-    } else {
-      query = query.is('group_id', null).eq('user_id', userId);
+    while (true) {
+      let query = client
+        .from('transactions')
+        .select('*, author:profiles!transactions_user_id_fkey(*), category:categories(*)')
+        .gte('transaction_date', startDate)
+        .lte('transaction_date', endDate)
+        .order('transaction_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (groupId) {
+        query = query.eq('group_id', groupId);
+      } else {
+        query = query.is('group_id', null).eq('user_id', userId);
+      }
+
+      const { data, error } = await query;
+      if (error) throw translateError(error, 'Erro ao buscar lançamentos do período.');
+      const page = (data ?? []).map((row) => mapTransactionWithRelations(row as Record<string, unknown>));
+      allRows.push(...page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
     }
 
-    const { data, error } = await query;
-    if (error) throw translateError(error, 'Erro ao buscar lançamentos do período.');
-    return (data ?? []).map((row) => mapTransactionWithRelations(row as Record<string, unknown>));
+    return allRows;
   },
 
   async createTransaction(userId: string, input: TransactionInput): Promise<Transaction> {
@@ -731,26 +748,49 @@ export const supabaseService: DataService = {
   async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
     if (inputs.length === 0) return [];
     const client = requireClient();
-    const rows = inputs.map((input) => ({
-      user_id: userId,
-      group_id: input.group_id,
-      category_id: input.category_id,
-      type: input.type,
-      amount: input.amount,
-      description: input.description.trim(),
-      transaction_date: input.transaction_date,
-      receipt_path: input.receipt_path ?? null,
-      reconciled: input.reconciled ?? false,
-      reconciled_at: input.reconciled_at ?? null,
-      bank_statement_id: input.bank_statement_id ?? null,
-      bank_account_id: input.bank_account_id ?? null,
-      scheduled_item_id: input.scheduled_item_id ?? null,
-      bank_name: input.bank_name ?? null,
-      external_id: input.external_id ?? null,
-    }));
-    const { data, error } = await client.from('transactions').insert(rows).select('*');
-    if (error) throw translateError(error, 'Erro ao importar lançamentos do extrato.');
-    return (data ?? []).map((r) => mapTransactionRecord(r as Record<string, unknown>));
+    const seenExternalIds = new Set<string>();
+    const rows = inputs.map((input, i) => {
+      let externalId = input.external_id ?? null;
+      if (externalId) {
+        if (seenExternalIds.has(externalId)) {
+          let suffix = i;
+          while (seenExternalIds.has(`${externalId}_batch${suffix}`)) {
+            suffix++;
+          }
+          externalId = `${externalId}_batch${suffix}`;
+        }
+        seenExternalIds.add(externalId);
+      }
+      return {
+        user_id: userId,
+        group_id: input.group_id,
+        category_id: input.category_id,
+        type: input.type,
+        amount: input.amount,
+        description: input.description.trim(),
+        transaction_date: input.transaction_date,
+        receipt_path: input.receipt_path ?? null,
+        reconciled: input.reconciled ?? false,
+        reconciled_at: input.reconciled_at ?? null,
+        bank_statement_id: input.bank_statement_id ?? null,
+        bank_account_id: input.bank_account_id ?? null,
+        scheduled_item_id: input.scheduled_item_id ?? null,
+        bank_name: input.bank_name ?? null,
+        external_id: externalId,
+      };
+    });
+
+    const chunkSize = 200;
+    const inserted: Transaction[] = [];
+    for (let offset = 0; offset < rows.length; offset += chunkSize) {
+      const chunk = rows.slice(offset, offset + chunkSize);
+      const { data, error } = await client.from('transactions').insert(chunk).select('*');
+      if (error) throw translateError(error, 'Erro ao importar lançamentos do extrato.');
+      for (const r of data ?? []) {
+        inserted.push(mapTransactionRecord(r as Record<string, unknown>));
+      }
+    }
+    return inserted;
   },
 
   async updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction> {

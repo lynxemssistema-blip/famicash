@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDownCircle,
@@ -63,6 +63,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevOpenRef = useRef(false);
 
   const [destination, setDestination] = useState<'personal' | 'group'>(
     workspace.type === 'group' ? 'group' : 'personal'
@@ -89,6 +90,27 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
 
   const currentWorkspaceGroupId = workspace.type === 'group' ? workspace.group.id : null;
   const targetGroupId = destination === 'group' ? selectedGroupId || null : null;
+  const targetGroupName =
+    groups.find((g) => g.group.id === targetGroupId)?.group.name ?? 'Grupo Familiar';
+
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setDestination(workspace.type === 'group' ? 'group' : 'personal');
+      setSelectedGroupId(
+        workspace.type === 'group' ? workspace.group.id : groups[0]?.group.id ?? ''
+      );
+    }
+    prevOpenRef.current = open;
+  }, [open, workspace, groups]);
+
+  const targetCategories = useMemo(
+    () =>
+      targetGroupId === currentWorkspaceGroupId
+        ? categories
+        : categories.filter((c) => c.group_id === null && c.user_id === null),
+    [targetGroupId, currentWorkspaceGroupId, categories]
+  );
+
   const availableAccounts = useMemo(
     () => (targetGroupId === currentWorkspaceGroupId ? bankAccounts : []),
     [targetGroupId, currentWorkspaceGroupId, bankAccounts]
@@ -135,7 +157,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
       const statement = await parseStatementFile({
         file,
         bankHint,
-        categories,
+        categories: targetCategories,
         mode,
       });
 
@@ -354,7 +376,12 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                   <button
                     type="button"
                     disabled={groups.length === 0}
-                    onClick={() => setDestination('group')}
+                    onClick={() => {
+                      setDestination('group');
+                      if (!selectedGroupId && groups[0]?.group.id) {
+                        setSelectedGroupId(groups[0].group.id);
+                      }
+                    }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-40 ${
                       destination === 'group'
                         ? 'border-sky-600 bg-sky-50 text-sky-800'
@@ -511,6 +538,19 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                           ? ` • ${formatDateBR(parsed.periodStart)} a ${formatDateBR(parsed.periodEnd)}`
                           : ''}
                       </p>
+                      <span className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-white border border-sky-200 text-[10px] font-bold text-sky-900">
+                        {targetGroupId ? (
+                          <>
+                            <Users className="w-3 h-3 text-sky-600" />
+                            <span>Destino: Grupo &quot;{targetGroupName}&quot;</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3 h-3 text-emerald-600" />
+                            <span>Destino: Minha Conta (Individual)</span>
+                          </>
+                        )}
+                      </span>
                     </div>
                   </div>
                   <button
@@ -704,7 +744,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                         </button>
                       </div>
                       {newRows.map(({ entry, selected }) => {
-                        const typeCats = categories.filter((c) => c.type === entry.type);
+                        const typeCats = targetCategories.filter((c) => c.type === entry.type);
                         const compatibleExisting = unmatchedExisting.filter(
                           (tx) => tx.type === entry.type && Math.abs(tx.amount - entry.amount) < 0.01
                         );
