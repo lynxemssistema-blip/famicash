@@ -143,17 +143,15 @@ export function CategoryBudgetPanel() {
             return (
               <div
                 key={b.bucket}
-                className="rounded-xl bg-slate-50 border border-slate-100 p-2 space-y-0.5"
+                className="rounded-xl bg-slate-50 border border-slate-100 p-2 space-y-0.5 min-w-0"
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[9.5px] font-bold text-slate-600 truncate">
-                    {b.label}
-                  </span>
-                  <span className="text-[9px] font-semibold text-slate-400">
-                    {meta.targetLabel}
-                  </span>
-                </div>
-                <p className="text-xs font-extrabold text-slate-900 tabular-nums">
+                <p className="text-[10px] font-bold text-slate-700 leading-tight truncate">
+                  {b.label}
+                </p>
+                <p className="text-[9px] font-semibold text-slate-400 leading-tight">
+                  {meta.targetLabel}
+                </p>
+                <p className="text-xs font-extrabold text-slate-900 tabular-nums pt-0.5">
                   {b.actualPercent.toFixed(0)}%
                 </p>
                 <p className="text-[9.5px] text-slate-500 tabular-nums truncate">

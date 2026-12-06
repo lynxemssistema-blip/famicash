@@ -26,6 +26,13 @@ import {
 } from '../lib/cashflowForecast';
 import { addDaysIso } from '../lib/creditCard';
 import {
+  computeOnboardingGuide,
+  readGuideModePreference,
+  writeGuideModePreference,
+  type GuideStep,
+  type OnboardingGuideState,
+} from '../lib/onboardingGuide';
+import {
   calculateGroupSplitSummary,
   computeExpenseSplits,
   type GroupSplitSummary,
@@ -171,6 +178,9 @@ interface AppContextValue {
   groupSettlements: GroupSettlement[];
   groupSplitSummary: GroupSplitSummary;
   whatsappLinked: boolean;
+  guideEnabled: boolean;
+  onboardingGuide: OnboardingGuideState;
+  activeGuideStep: GuideStep | null;
   pendingInviteCode: string | null;
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
@@ -194,6 +204,8 @@ interface AppContextValue {
   clearToast: () => void;
   showToast: (text: string, type?: ToastMessage['type']) => void;
   toggleHideValues: () => void;
+  setGuideEnabled: (enabled: boolean) => void;
+  toggleGuideMode: () => void;
   clearPendingInvite: () => void;
 
   // Auth & Demo controls
@@ -394,6 +406,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
   const [needsWorkspaceSelection, setNeedsWorkspaceSelection] = useState(false);
   const [hideValues, setHideValues] = useState<boolean>(() => readHideValuesPreference(null));
+  const [guidePreference, setGuidePreference] = useState<boolean | null>(() =>
+    readGuideModePreference(null)
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const lastLoadedUserIdRef = useRef<string | null>(null);
   const workspaceFetchSeqRef = useRef(0);
@@ -412,6 +427,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setHideValues(readHideValuesPreference(user?.id ?? null));
+    setGuidePreference(readGuideModePreference(user?.id ?? null));
   }, [user?.id]);
 
   const toggleHideValues = useCallback(() => {
@@ -1395,6 +1411,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [members, splitTransactions, groupSplits, groupSettlements]
   );
 
+  const onboardingGuide = useMemo(
+    () =>
+      computeOnboardingGuide({
+        isSharedGroup,
+        monthlyBudgetLimit:
+          workspace.type === 'group'
+            ? workspace.group.monthly_budget_limit
+            : profile?.monthly_budget_limit ?? 0,
+        categoryBudgetsCount: categoryBudgets.length,
+        bankAccountsCount: bankAccounts.length,
+        transactionsCount: Math.max(transactions.length, rollingTransactions.length),
+        scheduledItemsCount: scheduledItems.length,
+        goalsCount: goals.length,
+        hasPixKey: Boolean(profile?.pix_key?.trim()),
+        membersCount: members.length,
+        hasSplitActivity:
+          groupSplitSummary.splitTransactionCount > 0 ||
+          Boolean(workspace.type === 'group' && workspace.group.public_split_token),
+      }),
+    [
+      isSharedGroup,
+      workspace,
+      profile?.monthly_budget_limit,
+      profile?.pix_key,
+      categoryBudgets.length,
+      bankAccounts.length,
+      transactions.length,
+      rollingTransactions.length,
+      scheduledItems.length,
+      goals.length,
+      members.length,
+      groupSplitSummary.splitTransactionCount,
+    ]
+  );
+
+  const guideEnabled =
+    guidePreference !== null ? guidePreference : !onboardingGuide.allCompleted;
+  const activeGuideStep = guideEnabled ? onboardingGuide.activeStep : null;
+
+  const setGuideEnabled = useCallback(
+    (enabled: boolean) => {
+      setGuidePreference(enabled);
+      writeGuideModePreference(user?.id ?? null, enabled);
+    },
+    [user?.id]
+  );
+
+  const toggleGuideMode = useCallback(() => {
+    setGuideEnabled(!guideEnabled);
+  }, [guideEnabled, setGuideEnabled]);
+
   const toggleMemberBalanceVisibility = useCallback(
     async (memberId: string, canView: boolean) => {
       await service.updateMemberPermission(memberId, canView);
@@ -2168,6 +2235,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     groupSettlements,
     groupSplitSummary,
     whatsappLinked,
+    guideEnabled,
+    onboardingGuide,
+    activeGuideStep,
     pendingInviteCode,
     toast,
     isGroupAdmin,
@@ -2190,6 +2260,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearToast,
     showToast,
     toggleHideValues,
+    setGuideEnabled,
+    toggleGuideMode,
     clearPendingInvite,
     enterDemoMode,
     exitToAuth,

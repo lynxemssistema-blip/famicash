@@ -34,6 +34,7 @@ interface PlanningHubViewProps {
   onEditGoal: (goal: GoalWithContributions) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
   onNewAccount: () => void;
+  onNewCreditCard?: () => void;
   onEditAccount: (acc: BankAccount) => void;
   onNewScheduledItem: () => void;
   onEditScheduledItem: (item: ScheduledItem) => void;
@@ -64,13 +65,23 @@ export function PlanningHubView({
   onEditGoal,
   onContributeGoal,
   onNewAccount,
+  onNewCreditCard,
   onEditAccount,
   onNewScheduledItem,
   onEditScheduledItem,
   onOpenReconciliation,
   onNewCardPurchase,
 }: PlanningHubViewProps) {
-  const { isSharedGroup, bankAccounts, scheduledItems, hideValues, payScheduledItem, setActiveTab, showToast } = useApp();
+  const {
+    isSharedGroup,
+    bankAccounts,
+    scheduledItems,
+    hideValues,
+    activeGuideStep,
+    payScheduledItem,
+    setActiveTab,
+    showToast,
+  } = useApp();
   const [section, setSection] = useState<PlanningSection>(initialSection ?? 'schedules');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [payingId, setPayingId] = useState<string | null>(null);
@@ -148,12 +159,16 @@ export function PlanningHubView({
       </button>
 
       {/* Sub-navigation Pills (horizontally scrollable cleanly on 390px) */}
-      <div className="flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl text-[11px] font-bold overflow-x-auto">
+      <div className="flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl text-[11px] font-bold overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => setSection('schedules')}
           className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
-            section === 'schedules' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            section === 'schedules'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : activeGuideStep?.targetHint === 'planning_schedules'
+              ? 'guide-pulse-target bg-emerald-50 text-emerald-800'
+              : 'text-slate-600'
           }`}
         >
           <Repeat className="w-3 h-3 text-emerald-600" />
@@ -163,7 +178,11 @@ export function PlanningHubView({
           type="button"
           onClick={() => setSection('accounts')}
           className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
-            section === 'accounts' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            section === 'accounts'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : activeGuideStep?.targetHint === 'planning_accounts'
+              ? 'guide-pulse-target bg-emerald-50 text-emerald-800'
+              : 'text-slate-600'
           }`}
         >
           <Landmark className="w-3 h-3 text-sky-600" />
@@ -173,7 +192,11 @@ export function PlanningHubView({
           type="button"
           onClick={() => setSection('budget')}
           className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
-            section === 'budget' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            section === 'budget'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : activeGuideStep?.targetHint === 'planning_budget'
+              ? 'guide-pulse-target bg-emerald-50 text-emerald-800'
+              : 'text-slate-600'
           }`}
         >
           <PieChart className="w-3 h-3 text-violet-600" />
@@ -193,7 +216,11 @@ export function PlanningHubView({
           type="button"
           onClick={() => setSection('goals')}
           className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
-            section === 'goals' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            section === 'goals'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : activeGuideStep?.targetHint === 'planning_goals'
+              ? 'guide-pulse-target bg-emerald-50 text-emerald-800'
+              : 'text-slate-600'
           }`}
         >
           <Target className="w-3 h-3 text-amber-600" />
@@ -216,7 +243,9 @@ export function PlanningHubView({
             <button
               type="button"
               onClick={onNewScheduledItem}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs shrink-0"
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs shrink-0 ${
+                activeGuideStep?.targetHint === 'planning_schedules' ? 'guide-pulse-target' : ''
+              }`}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Nova</span>
@@ -429,7 +458,9 @@ export function PlanningHubView({
             <button
               type="button"
               onClick={onNewAccount}
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-sm shrink-0"
+              className={`inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-sm shrink-0 ${
+                activeGuideStep?.targetHint === 'planning_accounts' ? 'guide-pulse-target' : ''
+              }`}
             >
               <Plus className="w-4 h-4" />
               <span>Nova Conta</span>
@@ -437,7 +468,7 @@ export function PlanningHubView({
           </div>
 
           <CreditCardsPanel
-            onNewAccount={onNewAccount}
+            onNewAccount={onNewCreditCard ?? onNewAccount}
             onNewCardPurchase={onNewCardPurchase}
           />
 

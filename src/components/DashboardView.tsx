@@ -24,6 +24,7 @@ import {
   PRO_YEARLY_MONTHLY_EQUIV,
   PRO_YEARLY_PRICE,
 } from '../lib/plans';
+import type { GuideStep } from '../lib/onboardingGuide';
 import type {
   BillingPlanKey,
   GoalWithContributions,
@@ -32,6 +33,7 @@ import type {
 } from '../types/database';
 import { FinancialThermometer } from './FinancialThermometer';
 import { GoalsCarousel } from './GoalsCarousel';
+import { OnboardingGuideCard } from './OnboardingGuideCard';
 import type { PlanningSection } from './PlanningHubView';
 import { TransactionFeedItem } from './TransactionFeedItem';
 
@@ -47,6 +49,7 @@ interface DashboardViewProps {
   onOpenGroupSplit: () => void;
   onOpenWhatsAppSetup: () => void;
   onOpenPlanningSection: (section: PlanningSection) => void;
+  onExecuteGuideStep: (step: GuideStep) => void;
 }
 
 export function DashboardView({
@@ -61,6 +64,7 @@ export function DashboardView({
   onOpenGroupSplit,
   onOpenWhatsAppSetup,
   onOpenPlanningSection,
+  onExecuteGuideStep,
 }: DashboardViewProps) {
   const {
     user,
@@ -72,6 +76,7 @@ export function DashboardView({
     cashflowForecast,
     groupSplitSummary,
     whatsappLinked,
+    activeGuideStep,
     isPro,
     isPersonalPro,
     isGroupPro,
@@ -121,6 +126,8 @@ export function DashboardView({
   return (
     <div className="space-y-2.5">
       <FinancialThermometer />
+
+      <OnboardingGuideCard onExecuteStep={onExecuteGuideStep} />
 
       {/* Compact Quick Actions Grid */}
       <div>
@@ -203,7 +210,9 @@ export function DashboardView({
           <button
             type="button"
             onClick={onOpenGroupSplit}
-            className="mt-1.5 w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors"
+            className={`mt-1.5 w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors ${
+              activeGuideStep?.id === 'group_split' ? 'guide-pulse-target' : ''
+            }`}
           >
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">

@@ -143,7 +143,7 @@ export function CreditCardsPanel({ onNewAccount, onNewCardPurchase }: CreditCard
             )}
 
             {/* Cycle Tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {summary.cycles.map((cycle) => {
                 const selected = activeCycle?.cycleKey === cycle.cycleKey;
                 return (

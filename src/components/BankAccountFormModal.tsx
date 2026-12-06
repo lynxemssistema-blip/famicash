@@ -8,6 +8,7 @@ import type { BankAccount, BankAccountType } from '../types/database';
 interface BankAccountFormModalProps {
   open: boolean;
   editingAccount: BankAccount | null;
+  initialAccountType?: BankAccountType;
   onClose: () => void;
 }
 
@@ -16,6 +17,7 @@ const BANK_CHOICES = BANK_PRESETS.filter((b) => b !== 'Detectar automático');
 export function BankAccountFormModal({
   open,
   editingAccount,
+  initialAccountType = 'checking',
   onClose,
 }: BankAccountFormModalProps) {
   const { workspace, user, isGroupAdmin, isSuperAdmin, addBankAccount, editBankAccount, removeBankAccount, showToast } =
@@ -72,7 +74,7 @@ export function BankAccountFormModal({
       setDueDay(editingAccount.due_day ? String(editingAccount.due_day) : '');
     } else {
       setBankName('Nubank');
-      setAccountType('checking');
+      setAccountType(initialAccountType);
       setAccountNumber('');
       setBranch('');
       setNickname('');
@@ -81,7 +83,7 @@ export function BankAccountFormModal({
       setClosingDay('');
       setDueDay('');
     }
-  }, [open, editingAccount]);
+  }, [open, editingAccount, initialAccountType]);
 
   if (!open) return null;
 

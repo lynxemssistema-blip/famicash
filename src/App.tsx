@@ -25,6 +25,7 @@ import { Toast } from './components/Toast';
 import { WorkspaceSelectionScreen } from './components/WorkspaceSelectionScreen';
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
+import type { GuideStep } from './lib/onboardingGuide';
 import { isBillingPlanKey } from './lib/plans';
 import { consumePendingSharedReceipt } from './lib/sharedReceipt';
 import type { ReportFilter } from './lib/reports';
@@ -39,6 +40,7 @@ import {
 import { runEvolutionWorkerStep } from './services/evolutionService';
 import type {
   BankAccount,
+  BankAccountType,
   BillingPlanKey,
   GoalWithContributions,
   ScheduledItem,
@@ -92,6 +94,8 @@ function AppShell() {
   const [subscriptionGroupId, setSubscriptionGroupId] = useState<string | null>(null);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountModalInitialType, setAccountModalInitialType] =
+    useState<BankAccountType>('checking');
   const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
   const [scheduledModalOpen, setScheduledModalOpen] = useState(false);
   const [editingScheduled, setEditingScheduled] = useState<ScheduledItem | null>(null);
@@ -362,9 +366,49 @@ function AppShell() {
     setGoalFormOpen(true);
   }
 
-  function openNewAccount() {
+  function openNewAccount(defaultType: BankAccountType = 'checking') {
     setEditingAccount(null);
+    setAccountModalInitialType(defaultType);
     setAccountModalOpen(true);
+  }
+
+  function handleExecuteGuideStep(step: GuideStep) {
+    switch (step.targetHint) {
+      case 'quick_add':
+        openNewTx();
+        break;
+      case 'planning_budget':
+        setPlanningSection('budget');
+        setActiveTab('goals');
+        break;
+      case 'planning_accounts':
+        setPlanningSection('accounts');
+        setActiveTab('goals');
+        openNewAccount('checking');
+        break;
+      case 'planning_schedules':
+        setPlanningSection('schedules');
+        setActiveTab('goals');
+        openNewScheduledItem();
+        break;
+      case 'planning_goals':
+        setPlanningSection('goals');
+        setActiveTab('goals');
+        openNewGoal();
+        break;
+      case 'family_profile':
+        setFamilySubTab('profile');
+        setActiveTab('family');
+        break;
+      case 'family_group':
+        setFamilySubTab('group');
+        setActiveTab('family');
+        break;
+      case 'family_split':
+        setFamilySubTab('split');
+        setActiveTab('family');
+        break;
+    }
   }
 
   function openEditAccount(acc: BankAccount) {
@@ -426,6 +470,7 @@ function AppShell() {
               setPlanningSection(sec);
               setActiveTab('goals');
             }}
+            onExecuteGuideStep={handleExecuteGuideStep}
           />
         )}
         {activeTab === 'ledger' && (
@@ -442,7 +487,8 @@ function AppShell() {
             onNewGoal={openNewGoal}
             onEditGoal={openEditGoal}
             onContributeGoal={setContributeGoal}
-            onNewAccount={openNewAccount}
+            onNewAccount={() => openNewAccount('checking')}
+            onNewCreditCard={() => openNewAccount('credit_card')}
             onEditAccount={openEditAccount}
             onNewScheduledItem={openNewScheduledItem}
             onEditScheduledItem={openEditScheduledItem}
@@ -536,6 +582,7 @@ function AppShell() {
       <BankAccountFormModal
         open={accountModalOpen}
         editingAccount={editingAccount}
+        initialAccountType={accountModalInitialType}
         onClose={() => {
           setAccountModalOpen(false);
           setEditingAccount(null);
