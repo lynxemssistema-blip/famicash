@@ -134,7 +134,7 @@ describe('Isolamento Multi-usuário e Permissões no Modo Demo', () => {
   });
 
   it('permite entrar no grupo por código e contribuir em metas compartilhadas', async () => {
-    const { user } = await demoService.signUp('ana@familia.demo', '123456', 'Ana Silva');
+    const { user } = await demoService.signUp('ana@familia.demo', '123456', 'Ana Silva', '31995574906');
     expect(user).not.toBeNull();
 
     const joinedGroupId = await demoService.joinGroupByCode(user!.id, 'FAM-8492');

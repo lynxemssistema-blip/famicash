@@ -22,7 +22,7 @@
 </IfModule>
 
 # Bloquear acesso direto ao arquivo de credenciais e bibliotecas internas PHP
-<FilesMatch "^(config(\.example)?|asaas-common|evolution-common)\.php$">
+<FilesMatch "^(config(\.example)?|asaas-common|evolution-common|whatsapp-ai-common)\.php$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

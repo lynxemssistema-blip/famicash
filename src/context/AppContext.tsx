@@ -16,6 +16,15 @@ import { demoService, resetDemoData, switchDemoUser } from '../services/demoServ
 import { trackCampaignSignupRef } from '../services/evolutionService';
 import { requestAccountDeletion } from '../services/lgpdService';
 import { supabaseService } from '../services/supabaseService';
+import {
+  calculateGroupSplitSummary,
+  computeExpenseSplits,
+  type GroupSplitSummary,
+} from '../lib/splits';
+import {
+  notifyGroupSplitViaWhatsApp,
+  getWhatsAppAssistantStatus,
+} from '../services/whatsappAssistantService';
 import type {
   AuditLog,
   BankAccount,
@@ -27,6 +36,9 @@ import type {
   Goal,
   GoalInput,
   GoalWithContributions,
+  GroupMode,
+  GroupSettlement,
+  GroupSettlementInput,
   InvestmentSimulation,
   InvestmentSimulationInput,
   MonthPeriod,
@@ -37,6 +49,7 @@ import type {
   StatementFileFormat,
   Transaction,
   TransactionInput,
+  TransactionSplit,
   TransactionType,
   TransactionWithRelations,
   UserGroupMembership,
@@ -138,6 +151,11 @@ interface AppContextValue {
   bankStatements: BankStatement[];
   scheduledItems: ScheduledItem[];
   investmentSimulations: InvestmentSimulation[];
+  splitTransactions: TransactionWithRelations[];
+  groupSplits: TransactionSplit[];
+  groupSettlements: GroupSettlement[];
+  groupSplitSummary: GroupSplitSummary;
+  whatsappLinked: boolean;
   pendingInviteCode: string | null;
   toast: ToastMessage | null;
   isGroupAdmin: boolean;
@@ -170,7 +188,8 @@ interface AppContextValue {
   signUp: (
     email: string,
     password: string,
-    fullName: string
+    fullName: string,
+    phone: string
   ) => Promise<{ needsEmailConfirmation: boolean; alreadyRegistered?: boolean }>;
   requestTemporaryPassword: (email: string) => Promise<{ message: string; demoTempPassword?: string }>;
   completePasswordChange: (newPassword: string) => Promise<void>;
@@ -190,14 +209,37 @@ interface AppContextValue {
   exportMyLgpdData: () => Promise<void>;
   deleteMyAccount: (password: string, confirmation: string) => Promise<void>;
   updateProfile: (
-    updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
+    updates: Partial<
+      Pick<
+        Profile,
+        'full_name' | 'monthly_budget_limit' | 'avatar_url' | 'phone' | 'pix_key_type' | 'pix_key' | 'pix_city'
+      >
+    >
   ) => Promise<void>;
   createPersonalAccount: (name: string, monthlyBudgetLimit: number) => Promise<void>;
-  createGroup: (name: string, monthlyBudgetLimit: number) => Promise<void>;
+  createGroup: (
+    name: string,
+    monthlyBudgetLimit: number,
+    groupMode?: GroupMode,
+    eventDate?: string | null
+  ) => Promise<void>;
   joinGroup: (inviteCode: string) => Promise<void>;
   updateGroupBudget: (groupId: string, monthlyBudgetLimit: number) => Promise<void>;
   updateGroupName: (groupId: string, name: string) => Promise<void>;
+  updateGroupMode: (groupId: string, groupMode: GroupMode, eventDate?: string | null) => Promise<void>;
   regenerateInviteCode: (groupId: string) => Promise<string>;
+  rotatePublicSplitToken: (groupId: string) => Promise<string>;
+  recordGroupSettlement: (input: GroupSettlementInput) => Promise<GroupSettlement>;
+  getSpaceBankAccounts: (groupId: string | null) => Promise<BankAccount[]>;
+  getSpaceCategories: (groupId: string | null) => Promise<Category[]>;
+  getSpaceMembers: (groupId: string) => Promise<FamilyMemberWithProfile[]>;
+  createCategoryForSpace: (
+    groupId: string | null,
+    name: string,
+    type: TransactionType,
+    icon: string
+  ) => Promise<Category>;
+  refreshWhatsAppLinkBadge: () => Promise<void>;
   toggleMemberBalanceVisibility: (memberId: string, canView: boolean) => Promise<void>;
   removeGroupMember: (memberId: string, isSelf?: boolean) => Promise<void>;
   addCategory: (name: string, type: TransactionType, icon: string) => Promise<Category>;
@@ -322,6 +364,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [bankStatements, setBankStatements] = useState<BankStatement[]>([]);
   const [scheduledItems, setScheduledItems] = useState<ScheduledItem[]>([]);
   const [investmentSimulations, setInvestmentSimulations] = useState<InvestmentSimulation[]>([]);
+  const [splitTransactions, setSplitTransactions] = useState<TransactionWithRelations[]>([]);
+  const [groupSplits, setGroupSplits] = useState<TransactionSplit[]>([]);
+  const [groupSettlements, setGroupSettlements] = useState<GroupSettlement[]>([]);
+  const [whatsappLinked, setWhatsappLinked] = useState(false);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
@@ -426,6 +472,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBankStatements([]);
     setScheduledItems([]);
     setInvestmentSimulations([]);
+    setSplitTransactions([]);
+    setGroupSplits([]);
+    setGroupSettlements([]);
   }, []);
 
   const setWorkspaceToPersonal = useCallback(() => {
@@ -577,6 +626,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loadedStatements,
         loadedScheduled,
         loadedSimulations,
+        loadedSplitData,
       ] = await Promise.all([
         service.getCategories(user.id, groupId),
         service.getTransactions(user.id, groupId, period),
@@ -586,6 +636,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         service.getBankStatements(user.id, groupId),
         service.getScheduledItems(user.id, groupId),
         service.getInvestmentSimulations(user.id, groupId),
+        isSharedGroup && groupId
+          ? service.getGroupSplitData(groupId)
+          : Promise.resolve({ splitTransactions: [], splits: [], settlements: [] }),
       ]);
       if (seq !== workspaceFetchSeqRef.current) return;
       setRawCategories(loadedCategories);
@@ -596,6 +649,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setBankStatements(loadedStatements);
       setScheduledItems(loadedScheduled);
       setInvestmentSimulations(loadedSimulations);
+      setSplitTransactions(loadedSplitData.splitTransactions);
+      setGroupSplits(loadedSplitData.splits);
+      setGroupSettlements(loadedSplitData.settlements);
     } catch (err) {
       if (seq !== workspaceFetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.';
@@ -771,43 +827,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const signUp = useCallback(async (email: string, password: string, fullName: string) => {
-    if (isSupabaseConfigured) {
-      window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
-      setMode('supabase');
-    }
-    window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
-    const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
-    const res = await activeSvc.signUp(email, password, fullName);
-    if (res.alreadyRegistered) {
-      return { needsEmailConfirmation: false, alreadyRegistered: true };
-    }
-    if (res.user && !res.needsEmailConfirmation) {
-      await activeSvc
-        .recordAuditLog({
-          userId: res.user.id,
-          actorEmail: res.user.email,
-          actorName: fullName,
-          action: 'signup',
-          entityType: 'auth',
-          entityId: res.user.id,
-          summary: 'Cadastrou nova conta no FamiCash',
-        })
-        .catch(() => undefined);
-      if (!readStoredPendingInvite()) {
-        setNeedsWorkspaceSelection(true);
-      }
-      setUser(res.user);
+  const signUp = useCallback(
+    async (email: string, password: string, fullName: string, phone: string) => {
       if (isSupabaseConfigured) {
-        syncCustomerToAsaas({ fullName }).catch(() => undefined);
+        window.localStorage.setItem(MODE_STORAGE_KEY, 'supabase');
+        setMode('supabase');
       }
-      showToast('Conta criada! Versão Grátis ativada.');
-    }
-    return {
-      needsEmailConfirmation: res.needsEmailConfirmation,
-      alreadyRegistered: Boolean(res.alreadyRegistered),
-    };
-  }, [showToast]);
+      window.sessionStorage.removeItem(SPACE_CHOSEN_KEY);
+      const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
+      const res = await activeSvc.signUp(email, password, fullName, phone);
+      if (res.alreadyRegistered) {
+        return { needsEmailConfirmation: false, alreadyRegistered: true };
+      }
+      if (res.user && !res.needsEmailConfirmation) {
+        await activeSvc
+          .recordAuditLog({
+            userId: res.user.id,
+            actorEmail: res.user.email,
+            actorName: fullName,
+            action: 'signup',
+            entityType: 'auth',
+            entityId: res.user.id,
+            summary: 'Cadastrou nova conta no FamiCash',
+          })
+          .catch(() => undefined);
+        if (!readStoredPendingInvite()) {
+          setNeedsWorkspaceSelection(true);
+        }
+        setUser(res.user);
+        if (isSupabaseConfigured) {
+          syncCustomerToAsaas({ fullName, phone }).catch(() => undefined);
+        }
+        showToast('Conta criada! Versão Grátis ativada.');
+      }
+      return {
+        needsEmailConfirmation: res.needsEmailConfirmation,
+        alreadyRegistered: Boolean(res.alreadyRegistered),
+      };
+    },
+    [showToast]
+  );
 
   const requestTemporaryPassword = useCallback(async (email: string) => {
     const activeSvc = isSupabaseConfigured ? supabaseService : demoService;
@@ -1012,7 +1071,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile = useCallback(
     async (
-      updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>
+      updates: Partial<
+        Pick<
+          Profile,
+          'full_name' | 'monthly_budget_limit' | 'avatar_url' | 'phone' | 'pix_key_type' | 'pix_key' | 'pix_city'
+        >
+      >
     ) => {
       if (!user) return;
       const updated = await service.updateProfile(user.id, updates);
@@ -1049,9 +1113,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createGroup = useCallback(
-    async (name: string, monthlyBudgetLimit: number) => {
+    async (
+      name: string,
+      monthlyBudgetLimit: number,
+      groupMode: GroupMode = 'continuous',
+      eventDate: string | null = null
+    ) => {
       if (!user) return;
-      const created = await service.createGroup(user.id, name, monthlyBudgetLimit, 'group');
+      const created = await service.createGroup(
+        user.id,
+        name,
+        monthlyBudgetLimit,
+        'group',
+        groupMode,
+        eventDate
+      );
       const updatedGroups = isSuperAdmin
         ? await service.getAllGroupsForSuperAdmin(user.id)
         : await service.getUserGroups(user.id);
@@ -1098,6 +1174,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [service, showToast]
   );
 
+  const updateGroupMode = useCallback(
+    async (groupId: string, groupMode: GroupMode, eventDate: string | null = null) => {
+      const updated = await service.updateGroup(groupId, {
+        group_mode: groupMode,
+        event_date: groupMode === 'event' ? eventDate || null : null,
+      });
+      setGroups((prev) =>
+        prev.map((item) => (item.group.id === groupId ? { ...item, group: updated } : item))
+      );
+      showToast(
+        groupMode === 'event'
+          ? 'Grupo configurado no modo Evento & Rateio!'
+          : 'Grupo configurado no modo Contínuo!'
+      );
+    },
+    [service, showToast]
+  );
+
   const regenerateInviteCode = useCallback(
     async (groupId: string) => {
       const newCode = await service.regenerateInviteCode(groupId);
@@ -1110,6 +1204,119 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return newCode;
     },
     [service, showToast]
+  );
+
+  const rotatePublicSplitToken = useCallback(
+    async (groupId: string) => {
+      const token = await service.rotatePublicSplitToken(groupId);
+      setGroups((prev) =>
+        prev.map((item) =>
+          item.group.id === groupId
+            ? { ...item, group: { ...item.group, public_split_token: token } }
+            : item
+        )
+      );
+      showToast('Link público do rateio atualizado!');
+      return token;
+    },
+    [service, showToast]
+  );
+
+  const recordGroupSettlement = useCallback(
+    async (input: GroupSettlementInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const saved = await service.recordGroupSettlement(user.id, input);
+      await refreshWorkspaceData();
+      showToast('Acerto Pix registrado no rateio!');
+      return saved;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const getSpaceBankAccounts = useCallback(
+    async (groupId: string | null): Promise<BankAccount[]> => {
+      if (!user) return [];
+      return service.getBankAccounts(user.id, groupId);
+    },
+    [user, service]
+  );
+
+  const getSpaceCategories = useCallback(
+    async (groupId: string | null): Promise<Category[]> => {
+      if (!user) return [];
+      return service.getCategories(user.id, groupId);
+    },
+    [user, service]
+  );
+
+  const getSpaceMembers = useCallback(
+    async (groupId: string): Promise<FamilyMemberWithProfile[]> => {
+      return service.getGroupMembers(groupId);
+    },
+    [service]
+  );
+
+  const createCategoryForSpace = useCallback(
+    async (
+      targetGroupId: string | null,
+      name: string,
+      type: TransactionType,
+      icon: string
+    ): Promise<Category> => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const cleanName = name.trim();
+      if (!cleanName) throw new Error('Informe o nome da categoria.');
+      const created = await service.createCategory(user.id, targetGroupId, cleanName, type, icon || 'tag');
+      const activeGid = workspace.type === 'group' ? workspace.group.id : null;
+      if (targetGroupId === activeGid) {
+        setRawCategories((prev) =>
+          [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+        );
+      }
+      showToast(`Categoria "${created.name}" adicionada!`);
+      return created;
+    },
+    [user, service, workspace, showToast]
+  );
+
+  const refreshWhatsAppLinkBadge = useCallback(async () => {
+    if (!user || mode !== 'supabase') {
+      setWhatsappLinked(Boolean(profile?.phone));
+      return;
+    }
+    try {
+      const st = await getWhatsAppAssistantStatus();
+      setWhatsappLinked(Boolean(st.verified && st.enabled));
+    } catch {
+      setWhatsappLinked(false);
+    }
+  }, [user, mode, profile?.phone]);
+
+  useEffect(() => {
+    if (!user) {
+      setWhatsappLinked(false);
+      return;
+    }
+    void refreshWhatsAppLinkBadge();
+  }, [user, mode, refreshWhatsAppLinkBadge]);
+
+  const groupSplitSummary = useMemo(
+    () =>
+      calculateGroupSplitSummary({
+        members: members.map((m) => ({
+          userId: m.user_id,
+          fullName: m.profile.full_name,
+          avatarUrl: m.profile.avatar_url,
+          phone: m.profile.phone ?? null,
+          pixKeyType: m.profile.pix_key_type ?? null,
+          pixKey: m.profile.pix_key ?? null,
+          pixCity: m.profile.pix_city ?? null,
+        })),
+        transactions: splitTransactions,
+        splits: groupSplits,
+        settlements: groupSettlements,
+      }),
+    [members, splitTransactions, groupSplits, groupSettlements]
   );
 
   const toggleMemberBalanceVisibility = useCallback(
@@ -1249,6 +1456,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const created = await service.createTransaction(user.id, {
         ...input,
+        split_mode: input.group_id ? input.split_mode : 'none',
+        splits: input.group_id ? input.splits : undefined,
         receipt_path: primaryReceiptPath,
       });
 
@@ -1265,12 +1474,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               receiptUploadFailed = true;
             }
           }
+          // Se for despesa refletida em grupo que possui modo 'event', aplica rateio igual automaticamente para os integrantes do grupo
+          const targetGroupObj = groups.find((g) => g.group.id === targetMirrorGroupId)?.group;
+          let mirrorSplitMode = input.split_mode ?? 'none';
+          let mirrorSplits = undefined;
+          if (
+            input.type === 'expense' &&
+            (targetGroupObj?.group_mode === 'event' || mirrorSplitMode !== 'none')
+          ) {
+            try {
+              const gm = await service.getGroupMembers(targetMirrorGroupId);
+              if (gm.length > 1) {
+                mirrorSplitMode = 'equal';
+                mirrorSplits = computeExpenseSplits({
+                  totalAmount: input.amount,
+                  mode: 'equal',
+                  participants: gm.map((m) => ({ userId: m.user_id })),
+                }).map((s) => ({
+                  user_id: s.userId,
+                  share_amount: s.shareAmount,
+                  share_percent: s.sharePercent ?? null,
+                  share_weight: s.shareWeight ?? null,
+                }));
+              }
+            } catch {
+              // fallback sem rateio automático
+            }
+          }
           await service.createTransaction(user.id, {
             ...input,
             group_id: targetMirrorGroupId,
+            bank_account_id: null,
+            paid_by_user_id: user.id,
+            split_mode: mirrorSplitMode,
+            splits: mirrorSplits,
             receipt_path: mirrorReceiptPath,
           });
         }
+      }
+
+      if (
+        mode === 'supabase' &&
+        input.group_id &&
+        input.type === 'expense' &&
+        input.split_mode &&
+        input.split_mode !== 'none'
+      ) {
+        notifyGroupSplitViaWhatsApp({
+          groupId: input.group_id,
+          description: input.description,
+          amount: input.amount,
+        }).catch(() => undefined);
       }
 
       const [yearStr, monthStr] = input.transaction_date.slice(0, 10).split('-');
@@ -1328,6 +1582,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [
       user,
+      mode,
+      groups,
       service,
       period,
       workspace,
@@ -1790,6 +2046,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     bankStatements,
     scheduledItems,
     investmentSimulations,
+    splitTransactions,
+    groupSplits,
+    groupSettlements,
+    groupSplitSummary,
+    whatsappLinked,
     pendingInviteCode,
     toast,
     isGroupAdmin,
@@ -1838,7 +2099,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     joinGroup,
     updateGroupBudget,
     updateGroupName,
+    updateGroupMode,
     regenerateInviteCode,
+    rotatePublicSplitToken,
+    recordGroupSettlement,
+    getSpaceBankAccounts,
+    getSpaceCategories,
+    getSpaceMembers,
+    createCategoryForSpace,
+    refreshWhatsAppLinkBadge,
     toggleMemberBalanceVisibility,
     removeGroupMember,
     addCategory,

@@ -24,6 +24,10 @@ export interface LgpdDataExportPayload {
     id: string;
     full_name: string;
     email: string;
+    phone?: string | null;
+    pix_key_type?: Profile['pix_key_type'];
+    pix_key?: string | null;
+    pix_city?: string | null;
     monthly_budget_limit: number;
     plan_tier?: Profile['plan_tier'];
     plan_status?: Profile['plan_status'];
@@ -68,6 +72,10 @@ export function buildLgpdExportPayload(params: {
       id: profile.id,
       full_name: profile.full_name,
       email: profile.email,
+      phone: profile.phone ?? null,
+      pix_key_type: profile.pix_key_type ?? null,
+      pix_key: profile.pix_key ?? null,
+      pix_city: profile.pix_city ?? null,
       monthly_budget_limit: profile.monthly_budget_limit,
       plan_tier: profile.plan_tier,
       plan_status: profile.plan_status,

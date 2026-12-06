@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   BILLING_PLANS,
+  EVENT_PASS_PACKAGES,
   formatCpfCnpj,
   getEffectiveGroupMaxMembers,
   GROUP_ANNUAL_DISCOUNT_PERCENT,
   GROUP_PACKAGES,
   hasProAccessInWorkspace,
   isGroupPlanActive,
+  isOneTimeBillingPlan,
   isProPlanActive,
   isValidCnpj,
   isValidCpf,
@@ -190,5 +192,32 @@ describe('plans and Asaas billing helpers', () => {
     expect(getEffectiveGroupMaxMembers(expired15Group, 'supabase', '2026-12-05T00:00:00Z')).toBe(
       2
     );
+  });
+
+  it('defines one-time 30-day Event Pass packages for 15 and 50 guests', () => {
+    expect(EVENT_PASS_PACKAGES).toHaveLength(2);
+    expect(BILLING_PLANS.event_15_once.price).toBe(14.9);
+    expect(BILLING_PLANS.event_50_once.price).toBe(24.9);
+    expect(isOneTimeBillingPlan('event_15_once')).toBe(true);
+    expect(isOneTimeBillingPlan('event_50_once')).toBe(true);
+    expect(isOneTimeBillingPlan('group_5_yearly')).toBe(false);
+
+    const eventGroup: FamilyGroup = {
+      id: 'g-evt',
+      name: 'Churrasco Sábado',
+      invite_code: 'FAM-7777',
+      owner_id: 'u1',
+      monthly_budget_limit: 0,
+      space_kind: 'group',
+      group_mode: 'event',
+      plan_tier: 'event_50',
+      plan_status: 'active',
+      max_members: 50,
+      plan_expires_at: '2027-01-05T00:00:00Z',
+      created_at: '2026-12-06T00:00:00Z',
+    };
+    expect(isGroupPlanActive(eventGroup, 'supabase', '2026-12-10T00:00:00Z')).toBe(true);
+    expect(getEffectiveGroupMaxMembers(eventGroup, 'supabase', '2026-12-10T00:00:00Z')).toBe(50);
+    expect(hasProAccessInWorkspace(BASE_PROFILE, eventGroup, 'supabase', '2026-12-10T00:00:00Z')).toBe(true);
   });
 });

@@ -45,7 +45,7 @@ describe('LGPD compliance and security hardening checks', () => {
   });
 
   it('records consent metadata on signUp and exports complete LGPD Art. 18 data isolated per user', async () => {
-    const { user: ana } = await demoService.signUp('ana.lgpd@familia.demo', 'secret123', 'Ana LGPD');
+    const { user: ana } = await demoService.signUp('ana.lgpd@familia.demo', 'secret123', 'Ana LGPD', '31995574906');
     expect(ana).not.toBeNull();
     const anaProfile = await demoService.getProfile(ana!.id);
     expect(anaProfile.terms_version).toBe(LEGAL_TERMS_VERSION);
@@ -86,7 +86,7 @@ describe('LGPD compliance and security hardening checks', () => {
     expect(htaccessRaw).toContain("worker-src 'self' blob:");
     expect(htaccessRaw).toContain('X-Frame-Options "DENY"');
     expect(htaccessRaw).toContain('X-Content-Type-Options "nosniff"');
-    expect(htaccessRaw).toContain('^(config(\\.example)?|asaas-common|evolution-common)\\.php$');
+    expect(htaccessRaw).toContain('^(config(\\.example)?|asaas-common|evolution-common|whatsapp-ai-common)\\.php$');
   });
 
   it('hardens AI, Asaas, password recovery and LGPD account deletion PHP endpoints', () => {

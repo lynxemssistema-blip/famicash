@@ -4,12 +4,15 @@ export interface EvolutionSettingsSummary {
   api_url: string;
   has_global_api_key: boolean;
   default_instance: string;
+  assistant_instance?: string;
+  assistant_phone?: string;
   default_display_name: string;
   has_instance_token: boolean;
   min_delay_seconds: number;
   max_delay_seconds: number;
   daily_limit_per_instance: number;
   cron_url_hint: string | null;
+  alerts_cron_url_hint?: string | null;
 }
 
 export interface EvolutionInstanceInfo {
@@ -82,6 +85,7 @@ export interface WaDispatchRow {
 export interface EvolutionOverviewResponse {
   currentMonth: string;
   settings: EvolutionSettingsSummary;
+  verified_assistant_users?: number;
   instances: EvolutionInstanceInfo[];
   contacts: WaContactRow[];
   campaigns: WaCampaignRow[];
@@ -131,6 +135,8 @@ export async function saveEvolutionSettings(params: {
   api_url: string;
   global_api_key?: string;
   default_instance: string;
+  assistant_instance?: string;
+  assistant_phone?: string;
   default_display_name: string;
   instance_token?: string;
   min_delay_seconds: number;

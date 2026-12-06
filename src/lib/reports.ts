@@ -111,6 +111,7 @@ export function filterTransactionsForReport(
   const query = normalizeReportText(filter.descriptionQuery);
 
   return transactions.filter((tx) => {
+    if (tx.is_settlement) return false;
     if (filter.type !== 'all' && tx.type !== filter.type) return false;
     if (filter.categoryId !== 'all') {
       if (filter.categoryId === '__uncategorized__') {

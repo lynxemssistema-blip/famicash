@@ -108,48 +108,30 @@ try {
         $phone
     );
 
-    // 2. Criar assinatura recorrente no Asaas
-    $externalReference = $isGroupPlan
-        ? ('famicash_grp:' . $groupId . ':' . $auth['userId'] . ':' . $plan)
-        : ('famicash_sub:' . $auth['userId'] . ':' . $plan);
+    $isOneTimeEvent = ($selectedPlan['billingMode'] ?? 'SUBSCRIPTION') === 'ONE_TIME';
+    $subscriptionId = '';
+    $firstPayment = null;
 
-    $subDescription = $isGroupPlan && $groupRow
-        ? mb_substr($selectedPlan['description'] . ' • ' . trim((string) $groupRow['name']), 0, 90)
-        : $selectedPlan['description'];
+    if ($isOneTimeEvent && $isGroupPlan && $groupRow) {
+        // 2a. Cobrança avulsa única para Passe de Evento (sem assinatura recorrente)
+        $externalReference = 'famicash_evt:' . $groupId . ':' . $auth['userId'] . ':' . $plan;
+        $payDescription = mb_substr($selectedPlan['description'] . ' • ' . trim((string) $groupRow['name']), 0, 90);
+        $payRes = asaasRequest($config, 'POST', '/payments', [
+            'customer' => $customerId,
+            'billingType' => $billingType,
+            'value' => $selectedPlan['value'],
+            'dueDate' => date('Y-m-d'),
+            'description' => $payDescription,
+            'externalReference' => $externalReference,
+        ]);
 
-    $subRes = asaasRequest($config, 'POST', '/subscriptions', [
-        'customer' => $customerId,
-        'billingType' => $billingType,
-        'value' => $selectedPlan['value'],
-        'nextDueDate' => date('Y-m-d'),
-        'cycle' => $selectedPlan['cycle'],
-        'description' => $subDescription,
-        'externalReference' => $externalReference,
-    ]);
-
-    if ($subRes['status'] >= 400 || !is_array($subRes['body']) || empty($subRes['body']['id'])) {
-        $msg = extractAsaasErrorMessage($subRes, 'Não foi possível criar a assinatura no Asaas.');
-        http_response_code(400);
-        echo json_encode(['error' => $msg]);
-        exit;
-    }
-
-    $subscriptionId = (string) $subRes['body']['id'];
-
-    if ($isGroupPlan && $groupRow) {
-        $grpPatch = ['asaas_subscription_id' => $subscriptionId];
-        $hasActivePaid = (($groupRow['plan_tier'] ?? 'free') !== 'free')
-            && (($groupRow['plan_status'] ?? 'active') === 'active')
-            && (empty($groupRow['plan_expires_at']) || strtotime((string) $groupRow['plan_expires_at']) > time());
-        if (!$hasActivePaid) {
-            $grpPatch['plan_status'] = 'pending';
+        if ($payRes['status'] >= 400 || !is_array($payRes['body']) || empty($payRes['body']['id'])) {
+            $msg = extractAsaasErrorMessage($payRes, 'Não foi possível gerar a cobrança do Passe Evento no Asaas.');
+            http_response_code(400);
+            echo json_encode(['error' => $msg]);
+            exit;
         }
-        supabaseAdminRequest(
-            $config,
-            'PATCH',
-            '/rest/v1/family_groups?id=eq.' . rawurlencode($groupId),
-            $grpPatch
-        );
+        $firstPayment = $payRes['body'];
         supabaseAdminRequest(
             $config,
             'PATCH',
@@ -157,27 +139,77 @@ try {
             ['asaas_customer_id' => $customerId]
         );
     } else {
-        supabaseAdminRequest(
-            $config,
-            'PATCH',
-            '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
-            [
-                'asaas_customer_id' => $customerId,
-                'asaas_subscription_id' => $subscriptionId,
-                'plan_status' => 'pending',
-            ]
-        );
-    }
+        // 2b. Criar assinatura recorrente no Asaas
+        $externalReference = $isGroupPlan
+            ? ('famicash_grp:' . $groupId . ':' . $auth['userId'] . ':' . $plan)
+            : ('famicash_sub:' . $auth['userId'] . ':' . $plan);
 
-    // 3. Buscar primeira cobrança gerada pela assinatura
-    $paymentsRes = asaasRequest(
-        $config,
-        'GET',
-        '/subscriptions/' . rawurlencode($subscriptionId) . '/payments?limit=1'
-    );
-    $firstPayment = is_array($paymentsRes['body']['data'][0] ?? null)
-        ? $paymentsRes['body']['data'][0]
-        : null;
+        $subDescription = $isGroupPlan && $groupRow
+            ? mb_substr($selectedPlan['description'] . ' • ' . trim((string) $groupRow['name']), 0, 90)
+            : $selectedPlan['description'];
+
+        $subRes = asaasRequest($config, 'POST', '/subscriptions', [
+            'customer' => $customerId,
+            'billingType' => $billingType,
+            'value' => $selectedPlan['value'],
+            'nextDueDate' => date('Y-m-d'),
+            'cycle' => $selectedPlan['cycle'],
+            'description' => $subDescription,
+            'externalReference' => $externalReference,
+        ]);
+
+        if ($subRes['status'] >= 400 || !is_array($subRes['body']) || empty($subRes['body']['id'])) {
+            $msg = extractAsaasErrorMessage($subRes, 'Não foi possível criar a assinatura no Asaas.');
+            http_response_code(400);
+            echo json_encode(['error' => $msg]);
+            exit;
+        }
+
+        $subscriptionId = (string) $subRes['body']['id'];
+
+        if ($isGroupPlan && $groupRow) {
+            $grpPatch = ['asaas_subscription_id' => $subscriptionId];
+            $hasActivePaid = (($groupRow['plan_tier'] ?? 'free') !== 'free')
+                && (($groupRow['plan_status'] ?? 'active') === 'active')
+                && (empty($groupRow['plan_expires_at']) || strtotime((string) $groupRow['plan_expires_at']) > time());
+            if (!$hasActivePaid) {
+                $grpPatch['plan_status'] = 'pending';
+            }
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/family_groups?id=eq.' . rawurlencode($groupId),
+                $grpPatch
+            );
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
+                ['asaas_customer_id' => $customerId]
+            );
+        } else {
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/profiles?id=eq.' . rawurlencode($auth['userId']),
+                [
+                    'asaas_customer_id' => $customerId,
+                    'asaas_subscription_id' => $subscriptionId,
+                    'plan_status' => 'pending',
+                ]
+            );
+        }
+
+        // 3. Buscar primeira cobrança gerada pela assinatura
+        $paymentsRes = asaasRequest(
+            $config,
+            'GET',
+            '/subscriptions/' . rawurlencode($subscriptionId) . '/payments?limit=1'
+        );
+        $firstPayment = is_array($paymentsRes['body']['data'][0] ?? null)
+            ? $paymentsRes['body']['data'][0]
+            : null;
+    }
 
     $paymentId = $firstPayment ? (string) ($firstPayment['id'] ?? '') : '';
     $invoiceUrl = $firstPayment ? (string) ($firstPayment['invoiceUrl'] ?? '') : '';

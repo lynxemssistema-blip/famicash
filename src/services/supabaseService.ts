@@ -1,9 +1,10 @@
 import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { dataUrlToBlob } from '../lib/imageCompress';
 import { buildLgpdExportPayload, LEGAL_TERMS_VERSION } from '../lib/lgpd';
+import { normalizeBrPhoneE164 } from '../lib/phone';
 import { supabase } from '../lib/supabase';
 
-const MINIMAL_PROFILE_COLUMNS = 'id, full_name, avatar_url, created_at';
+const MINIMAL_PROFILE_COLUMNS = 'id, full_name, avatar_url, phone, pix_key_type, pix_key, pix_city, created_at';
 
 function mapMinimalProfile(raw: unknown): Profile | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -13,6 +14,10 @@ function mapMinimalProfile(raw: unknown): Profile | null {
     id: String(r.id),
     full_name: String(r.full_name ?? ''),
     email: '',
+    phone: r.phone ? String(r.phone) : null,
+    pix_key_type: (r.pix_key_type as PixKeyType) ?? null,
+    pix_key: r.pix_key ? String(r.pix_key) : null,
+    pix_city: r.pix_city ? String(r.pix_city) : null,
     avatar_url: r.avatar_url ? String(r.avatar_url) : null,
     monthly_budget_limit: 0,
     created_at: String(r.created_at ?? ''),
@@ -59,6 +64,10 @@ function resolveHiddenCategoryIds(value: unknown, userId: string, groupId: strin
 function mapProfileRecord(raw: Record<string, unknown>, fallbackUserId: string): Profile {
   return {
     ...(raw as unknown as Profile),
+    phone: raw.phone ? String(raw.phone) : null,
+    pix_key_type: (raw.pix_key_type as PixKeyType) ?? null,
+    pix_key: raw.pix_key ? String(raw.pix_key) : null,
+    pix_city: raw.pix_city ? String(raw.pix_city) : null,
     monthly_budget_limit: Number(raw.monthly_budget_limit ?? 0),
     hidden_category_ids: resolveHiddenCategoryIds(raw.hidden_category_ids, fallbackUserId, null),
     plan_tier: ((raw.plan_tier as PlanTier) ?? 'free'),
@@ -85,20 +94,28 @@ import type {
   GoalContributionWithProfile,
   GoalInput,
   GoalWithContributions,
+  GroupMode,
   GroupPlanTier,
+  GroupSettlement,
+  GroupSettlementInput,
   InvestmentProductId,
   InvestmentSimulation,
   InvestmentSimulationInput,
   InvestmentTermUnit,
   MonthPeriod,
+  PixKeyType,
   PlanStatus,
   PlanTier,
   Profile,
   ScheduledItem,
   ScheduledItemInput,
   SpaceKind,
+  SplitMode,
   Transaction,
   TransactionInput,
+  TransactionSource,
+  TransactionSplit,
+  TransactionSplitInput,
   TransactionType,
   TransactionWithRelations,
   UserGroupMembership,
@@ -117,6 +134,9 @@ function mapGroupRecord(
     owner_id: String(rawGroup.owner_id ?? ''),
     monthly_budget_limit: Number(rawGroup.monthly_budget_limit ?? 0),
     space_kind: spaceKind,
+    group_mode: ((rawGroup.group_mode as GroupMode) ?? 'continuous'),
+    event_date: rawGroup.event_date ? String(rawGroup.event_date) : null,
+    public_split_token: rawGroup.public_split_token ? String(rawGroup.public_split_token) : null,
     hidden_category_ids: resolveHiddenCategoryIds(
       rawGroup.hidden_category_ids,
       fallbackUserId,
@@ -196,15 +216,32 @@ function mapTransactionRecord(row: Record<string, unknown>): Transaction {
     scheduled_item_id: row.scheduled_item_id ? String(row.scheduled_item_id) : null,
     bank_name: row.bank_name ? String(row.bank_name) : null,
     external_id: row.external_id ? String(row.external_id) : null,
+    paid_by_user_id: row.paid_by_user_id ? String(row.paid_by_user_id) : null,
+    split_mode: (row.split_mode as SplitMode) ?? 'none',
+    is_settlement: Boolean(row.is_settlement),
+    source: (row.source as TransactionSource) ?? 'app',
+    source_transcript: row.source_transcript ? String(row.source_transcript) : null,
     created_at: String(row.created_at),
   };
 }
 
 function mapTransactionWithRelations(row: Record<string, unknown>): TransactionWithRelations {
+  const rawSplits = Array.isArray(row.splits) ? (row.splits as Array<Record<string, unknown>>) : undefined;
   return {
     ...mapTransactionRecord(row),
     author: mapMinimalProfile(row.author),
+    payer: row.payer ? mapMinimalProfile(row.payer) : null,
     category: (row.category as Category | null) ?? null,
+    splits: rawSplits?.map((s) => ({
+      id: String(s.id),
+      transaction_id: String(s.transaction_id),
+      group_id: String(s.group_id),
+      user_id: String(s.user_id),
+      share_amount: Number(s.share_amount ?? 0),
+      share_weight: s.share_weight !== null && s.share_weight !== undefined ? Number(s.share_weight) : null,
+      share_percent: s.share_percent !== null && s.share_percent !== undefined ? Number(s.share_percent) : null,
+      created_at: String(s.created_at ?? ''),
+    })),
   };
 }
 
@@ -292,14 +329,19 @@ export const supabaseService: DataService = {
     return { id: data.user.id, email: data.user.email ?? email };
   },
 
-  async signUp(email: string, password: string, fullName: string) {
+  async signUp(email: string, password: string, fullName: string, phone: string) {
     const client = requireClient();
+    const normalizedPhone = normalizeBrPhoneE164(phone);
+    if (!normalizedPhone) {
+      throw new Error('Informe um número de telefone/WhatsApp válido com DDD.');
+    }
     const { data, error } = await client.auth.signUp({
       email,
       password,
       options: {
         data: {
           full_name: fullName.trim(),
+          phone: normalizedPhone,
           terms_version: LEGAL_TERMS_VERSION,
           privacy_accepted_at: new Date().toISOString(),
         },
@@ -567,7 +609,9 @@ export const supabaseService: DataService = {
     userId: string,
     name: string,
     monthlyBudgetLimit: number,
-    spaceKind: SpaceKind = 'group'
+    spaceKind: SpaceKind = 'group',
+    groupMode: GroupMode = 'continuous',
+    eventDate: string | null = null
   ): Promise<UserGroupMembership> {
     const client = requireClient();
     let res = await client
@@ -577,6 +621,8 @@ export const supabaseService: DataService = {
         owner_id: userId,
         monthly_budget_limit: monthlyBudgetLimit,
         space_kind: spaceKind,
+        group_mode: spaceKind === 'group' ? groupMode : 'continuous',
+        event_date: spaceKind === 'group' && groupMode === 'event' ? eventDate || null : null,
       })
       .select('*')
       .single();
@@ -656,6 +702,15 @@ export const supabaseService: DataService = {
       p_group_id: groupId,
     });
     if (error) throw translateError(error, 'Não foi possível gerar novo código.');
+    return String(data);
+  },
+
+  async rotatePublicSplitToken(groupId: string): Promise<string> {
+    const client = requireClient();
+    const { data, error } = await client.rpc('rotate_public_split_token', {
+      p_group_id: groupId,
+    });
+    if (error) throw translateError(error, 'Não foi possível gerar link público do rateio.');
     return String(data);
   },
 
@@ -788,7 +843,7 @@ export const supabaseService: DataService = {
 
     let query = client
       .from('transactions')
-      .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*)`)
+      .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*), splits:transaction_splits(*)`)
       .gte('transaction_date', start)
       .lte('transaction_date', end)
       .order('transaction_date', { ascending: false })
@@ -820,7 +875,7 @@ export const supabaseService: DataService = {
     while (true) {
       let query = client
         .from('transactions')
-        .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*)`)
+        .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*), splits:transaction_splits(*)`)
         .gte('transaction_date', startDate)
         .lte('transaction_date', endDate)
         .order('transaction_date', { ascending: false })
@@ -864,11 +919,20 @@ export const supabaseService: DataService = {
         scheduled_item_id: input.scheduled_item_id ?? null,
         bank_name: input.bank_name ?? null,
         external_id: input.external_id ?? null,
+        paid_by_user_id: input.paid_by_user_id ?? (input.group_id ? userId : null),
+        split_mode: input.split_mode ?? 'none',
+        is_settlement: Boolean(input.is_settlement),
+        source: input.source ?? 'app',
+        source_transcript: input.source_transcript ?? null,
       })
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao salvar lançamento.');
-    return mapTransactionRecord(data as Record<string, unknown>);
+    const created = mapTransactionRecord(data as Record<string, unknown>);
+    if (input.group_id && input.split_mode && input.split_mode !== 'none' && input.splits && input.splits.length > 0) {
+      await this.saveTransactionSplits(created.id, input.group_id, input.splits);
+    }
+    return created;
   },
 
   async createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]> {
@@ -1001,9 +1065,10 @@ export const supabaseService: DataService = {
 
   async updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction> {
     const client = requireClient();
+    const { splits, ...rest } = updates;
     const payload = {
-      ...updates,
-      ...(updates.description !== undefined ? { description: updates.description.trim() } : {}),
+      ...rest,
+      ...(rest.description !== undefined ? { description: rest.description.trim() } : {}),
     };
     const { data, error } = await client
       .from('transactions')
@@ -1012,7 +1077,15 @@ export const supabaseService: DataService = {
       .select('*')
       .single();
     if (error) throw translateError(error, 'Erro ao atualizar lançamento.');
-    return mapTransactionRecord(data as Record<string, unknown>);
+    const updated = mapTransactionRecord(data as Record<string, unknown>);
+    if (updated.group_id && (updates.split_mode === 'none' || splits !== undefined)) {
+      await this.saveTransactionSplits(
+        updated.id,
+        updated.group_id,
+        updates.split_mode === 'none' ? [] : splits ?? []
+      );
+    }
+    return updated;
   },
 
   async markTransactionsReconciled(
@@ -1548,6 +1621,183 @@ export const supabaseService: DataService = {
       .delete()
       .eq('id', simulationId);
     if (error) throw translateError(error, 'Erro ao excluir simulação de investimento.');
+  },
+
+  async getGroupSplitData(groupId: string): Promise<{
+    splitTransactions: TransactionWithRelations[];
+    splits: TransactionSplit[];
+    settlements: GroupSettlement[];
+  }> {
+    const client = requireClient();
+    const [txRes, splitsRes, settRes] = await Promise.all([
+      client
+        .from('transactions')
+        .select(`*, author:profiles!transactions_user_id_fkey(${MINIMAL_PROFILE_COLUMNS}), category:categories(*)`)
+        .eq('group_id', groupId)
+        .eq('type', 'expense')
+        .eq('is_settlement', false)
+        .neq('split_mode', 'none')
+        .order('transaction_date', { ascending: false })
+        .limit(500),
+      client.from('transaction_splits').select('*').eq('group_id', groupId),
+      client
+        .from('group_settlements')
+        .select('*')
+        .eq('group_id', groupId)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    if (txRes.error) throw translateError(txRes.error, 'Erro ao carregar rateios do grupo.');
+    if (splitsRes.error) throw translateError(splitsRes.error, 'Erro ao carregar parcelas do rateio.');
+    if (settRes.error) throw translateError(settRes.error, 'Erro ao carregar acertos Pix.');
+
+    const splits: TransactionSplit[] = (splitsRes.data ?? []).map((s) => ({
+      id: String(s.id),
+      transaction_id: String(s.transaction_id),
+      group_id: String(s.group_id),
+      user_id: String(s.user_id),
+      share_amount: Number(s.share_amount ?? 0),
+      share_weight: s.share_weight !== null && s.share_weight !== undefined ? Number(s.share_weight) : null,
+      share_percent: s.share_percent !== null && s.share_percent !== undefined ? Number(s.share_percent) : null,
+      created_at: String(s.created_at ?? ''),
+    }));
+
+    const splitsByTx = new Map<string, TransactionSplit[]>();
+    for (const sp of splits) {
+      const list = splitsByTx.get(sp.transaction_id) ?? [];
+      list.push(sp);
+      splitsByTx.set(sp.transaction_id, list);
+    }
+
+    const splitTransactions = (txRes.data ?? []).map((r) => {
+      const mapped = mapTransactionWithRelations(r as Record<string, unknown>);
+      return { ...mapped, splits: splitsByTx.get(mapped.id) ?? [] };
+    });
+
+    const settlements: GroupSettlement[] = (settRes.data ?? []).map((st) => ({
+      id: String(st.id),
+      group_id: String(st.group_id),
+      from_user_id: String(st.from_user_id),
+      to_user_id: String(st.to_user_id),
+      amount: Number(st.amount ?? 0),
+      status: (st.status as GroupSettlement['status']) ?? 'paid',
+      pix_payload: st.pix_payload ? String(st.pix_payload) : null,
+      notes: String(st.notes ?? ''),
+      paid_at: st.paid_at ? String(st.paid_at) : null,
+      confirmed_by_user_id: st.confirmed_by_user_id ? String(st.confirmed_by_user_id) : null,
+      mirrored_tx_id: st.mirrored_tx_id ? String(st.mirrored_tx_id) : null,
+      created_at: String(st.created_at ?? ''),
+    }));
+
+    return { splitTransactions, splits, settlements };
+  },
+
+  async saveTransactionSplits(
+    transactionId: string,
+    groupId: string,
+    splits: TransactionSplitInput[]
+  ): Promise<TransactionSplit[]> {
+    const client = requireClient();
+    const { error: delErr } = await client
+      .from('transaction_splits')
+      .delete()
+      .eq('transaction_id', transactionId);
+    if (delErr) throw translateError(delErr, 'Erro ao atualizar divisão do rateio.');
+
+    if (splits.length === 0) return [];
+
+    const rows = splits.map((s) => ({
+      transaction_id: transactionId,
+      group_id: groupId,
+      user_id: s.user_id,
+      share_amount: s.share_amount,
+      share_weight: s.share_weight ?? null,
+      share_percent: s.share_percent ?? null,
+    }));
+
+    const { data, error } = await client
+      .from('transaction_splits')
+      .insert(rows)
+      .select('*');
+    if (error) throw translateError(error, 'Erro ao salvar divisão do rateio.');
+
+    return (data ?? []).map((s) => ({
+      id: String(s.id),
+      transaction_id: String(s.transaction_id),
+      group_id: String(s.group_id),
+      user_id: String(s.user_id),
+      share_amount: Number(s.share_amount ?? 0),
+      share_weight: s.share_weight !== null && s.share_weight !== undefined ? Number(s.share_weight) : null,
+      share_percent: s.share_percent !== null && s.share_percent !== undefined ? Number(s.share_percent) : null,
+      created_at: String(s.created_at ?? ''),
+    }));
+  },
+
+  async recordGroupSettlement(
+    userId: string,
+    input: GroupSettlementInput
+  ): Promise<GroupSettlement> {
+    const client = requireClient();
+    const nowIso = new Date().toISOString();
+    let mirroredTxId: string | null = null;
+
+    if (input.mirror_to_ledger) {
+      const today = nowIso.slice(0, 10);
+      const { data: txData, error: txErr } = await client
+        .from('transactions')
+        .insert({
+          user_id: input.from_user_id,
+          group_id: input.group_id,
+          category_id: null,
+          type: 'expense',
+          amount: input.amount,
+          description: input.notes?.trim() || 'Acerto Pix de rateio no grupo',
+          transaction_date: today,
+          paid_by_user_id: input.from_user_id,
+          split_mode: 'none',
+          is_settlement: true,
+          source: 'app',
+        })
+        .select('id')
+        .single();
+      if (!txErr && txData?.id) {
+        mirroredTxId = String(txData.id);
+      }
+    }
+
+    const { data, error } = await client
+      .from('group_settlements')
+      .insert({
+        group_id: input.group_id,
+        from_user_id: input.from_user_id,
+        to_user_id: input.to_user_id,
+        amount: input.amount,
+        status: input.status ?? 'paid',
+        pix_payload: input.pix_payload ?? null,
+        notes: (input.notes ?? '').trim(),
+        paid_at: (input.status ?? 'paid') === 'paid' ? nowIso : null,
+        confirmed_by_user_id: userId,
+        mirrored_tx_id: mirroredTxId,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw translateError(error, 'Erro ao registrar acerto Pix.');
+
+    return {
+      id: String(data.id),
+      group_id: String(data.group_id),
+      from_user_id: String(data.from_user_id),
+      to_user_id: String(data.to_user_id),
+      amount: Number(data.amount ?? 0),
+      status: (data.status as GroupSettlement['status']) ?? 'paid',
+      pix_payload: data.pix_payload ? String(data.pix_payload) : null,
+      notes: String(data.notes ?? ''),
+      paid_at: data.paid_at ? String(data.paid_at) : null,
+      confirmed_by_user_id: data.confirmed_by_user_id ? String(data.confirmed_by_user_id) : null,
+      mirrored_tx_id: data.mirrored_tx_id ? String(data.mirrored_tx_id) : null,
+      created_at: String(data.created_at ?? ''),
+    };
   },
 
   async exportUserPersonalData(userId: string) {

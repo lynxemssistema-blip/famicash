@@ -6,8 +6,10 @@ import {
   Loader2,
   Lock,
   Maximize2,
+  MessageCircle,
   Paperclip,
   Plus,
+  Scale,
   Share2,
   Sparkles,
   Trash2,
@@ -15,10 +17,17 @@ import {
   X,
 } from 'lucide-react';
 import { useApp, type ReceiptEditAction } from '../context/AppContext';
-import { formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format';
+import { formatCurrency, formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format';
 import { compressReceiptImage } from '../lib/imageCompress';
+import { computeExpenseSplits, type SplitMode } from '../lib/splits';
 import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
-import type { TransactionType, TransactionWithRelations } from '../types/database';
+import type {
+  BankAccount,
+  Category,
+  FamilyMemberWithProfile,
+  TransactionType,
+  TransactionWithRelations,
+} from '../types/database';
 import { CATEGORY_ICON_OPTIONS, CategoryIcon } from './CategoryIcon';
 import { ReceiptViewerModal } from './ReceiptViewerModal';
 
@@ -46,13 +55,18 @@ export function QuickTransactionModal({
     sharedGroups,
     categories,
     bankAccounts,
+    members,
     user,
     isGroupAdmin,
     isSuperAdmin,
+    whatsappLinked,
+    getSpaceBankAccounts,
+    getSpaceCategories,
+    getSpaceMembers,
+    createCategoryForSpace,
     addTransaction,
     editTransaction,
     removeTransaction,
-    addCategory,
     getReceiptUrl,
     showToast,
   } = useApp();
@@ -88,6 +102,27 @@ export function QuickTransactionModal({
   const prevOpenKeyRef = useRef<string | null>(null);
 
   const isEditing = Boolean(editingTransaction);
+
+  // Espaço-alvo isolado (corrige bug Grupo -> Individual mantendo contas e categorias certas)
+  const targetSpaceGroupId = isEditing
+    ? editingTransaction?.group_id ?? null
+    : destination === 'group'
+    ? selectedGroupId || null
+    : null;
+
+  const [scopedAccounts, setScopedAccounts] = useState<BankAccount[]>(bankAccounts);
+  const [scopedCategories, setScopedCategories] = useState<Category[]>(categories);
+  const [scopedMembers, setScopedMembers] = useState<FamilyMemberWithProfile[]>(members);
+
+  // Rateio do Grupo
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitMode, setSplitMode] = useState<Exclude<SplitMode, 'none'>>('equal');
+  const [paidByUserId, setPaidByUserId] = useState<string>('');
+  const [splitParticipants, setSplitParticipants] = useState<string[]>([]);
+  const [splitWeights, setSplitWeights] = useState<Record<string, string>>({});
+  const [splitPercents, setSplitPercents] = useState<Record<string, string>>({});
+  const [splitExactAmounts, setSplitExactAmounts] = useState<Record<string, string>>({});
+
   const canModify =
     !editingTransaction ||
     isSuperAdmin ||
@@ -116,6 +151,28 @@ export function QuickTransactionModal({
       setCategoryId(editingTransaction.category_id ?? '');
       setBankAccountId(editingTransaction.bank_account_id ?? '');
       setDate(editingTransaction.transaction_date);
+      const editSplitMode = editingTransaction.split_mode ?? 'none';
+      const hasEditSplit = Boolean(
+        editingTransaction.group_id &&
+          editingTransaction.type === 'expense' &&
+          editSplitMode !== 'none'
+      );
+      setSplitEnabled(hasEditSplit);
+      setSplitMode(editSplitMode !== 'none' ? editSplitMode : 'equal');
+      setPaidByUserId(editingTransaction.paid_by_user_id || editingTransaction.user_id || user?.id || '');
+      const existingSplits = editingTransaction.splits ?? [];
+      setSplitParticipants(existingSplits.map((s) => s.user_id));
+      const exMap: Record<string, string> = {};
+      const pctMap: Record<string, string> = {};
+      const wMap: Record<string, string> = {};
+      for (const s of existingSplits) {
+        exMap[s.user_id] = String(s.share_amount).replace('.', ',');
+        if (s.share_percent != null) pctMap[s.user_id] = String(s.share_percent);
+        if (s.share_weight != null) wMap[s.user_id] = String(s.share_weight);
+      }
+      setSplitExactAmounts(exMap);
+      setSplitPercents(pctMap);
+      setSplitWeights(wMap);
     } else {
       const defaultIsGroup = workspace.type === 'group';
       setDestination(defaultIsGroup ? 'group' : 'personal');
@@ -130,6 +187,17 @@ export function QuickTransactionModal({
       setCategoryId('');
       setBankAccountId('');
       setDate(getTodayISO());
+      const defaultGroupObj =
+        workspace.type === 'group' && workspace.group.space_kind !== 'personal'
+          ? workspace.group
+          : null;
+      setSplitEnabled(defaultGroupObj?.group_mode === 'event');
+      setSplitMode('equal');
+      setPaidByUserId(user?.id ?? '');
+      setSplitParticipants([]);
+      setSplitExactAmounts({});
+      setSplitPercents({});
+      setSplitWeights({});
     }
     setScanning(false);
     setScanPreviewUrl(null);
@@ -141,7 +209,60 @@ export function QuickTransactionModal({
     setLightboxOpen(false);
     setSubmitError(null);
     setConfirmDelete(false);
-  }, [open, editingTransaction, workspace, groups]);
+  }, [open, editingTransaction, workspace, groups, sharedGroups, user?.id]);
+
+  // Carrega contas bancárias, categorias e membros do espaço-alvo sempre que destination/selectedGroupId mudar
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const isTargetSharedGroup = Boolean(
+      targetSpaceGroupId && sharedGroups.some((g) => g.group.id === targetSpaceGroupId)
+    );
+
+    Promise.all([
+      getSpaceBankAccounts(targetSpaceGroupId),
+      getSpaceCategories(targetSpaceGroupId),
+      isTargetSharedGroup && targetSpaceGroupId
+        ? getSpaceMembers(targetSpaceGroupId)
+        : Promise.resolve([]),
+    ])
+      .then(([accs, cats, mems]) => {
+        if (!active) return;
+        setScopedAccounts(accs);
+        setScopedCategories(cats);
+        setScopedMembers(mems);
+        setBankAccountId((prev) => (accs.some((a) => a.id === prev) ? prev : ''));
+
+        if (isTargetSharedGroup && mems.length > 0) {
+          setPaidByUserId((prev) => (mems.some((m) => m.user_id === prev) ? prev : user?.id ?? mems[0].user_id));
+          if (!isEditing) {
+            setSplitParticipants((prev) =>
+              prev.length > 0 && prev.every((id) => mems.some((m) => m.user_id === id))
+                ? prev
+                : mems.map((m) => m.user_id)
+            );
+            const grp = sharedGroups.find((g) => g.group.id === targetSpaceGroupId)?.group;
+            if (grp?.group_mode === 'event') {
+              setSplitEnabled(true);
+            }
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [
+    open,
+    targetSpaceGroupId,
+    isEditing,
+    sharedGroups,
+    user?.id,
+    getSpaceBankAccounts,
+    getSpaceCategories,
+    getSpaceMembers,
+  ]);
 
   useEffect(() => {
     if (!open || !editingTransaction?.receipt_path || removeExistingReceipt || pendingReceiptDataUrl) {
@@ -264,9 +385,44 @@ export function QuickTransactionModal({
   }
 
   const filteredCategories = useMemo(
-    () => categories.filter((c) => c.type === type),
-    [categories, type]
+    () => scopedCategories.filter((c) => c.type === type),
+    [scopedCategories, type]
   );
+
+  const isTargetSharedGroup = Boolean(
+    targetSpaceGroupId && sharedGroups.some((g) => g.group.id === targetSpaceGroupId)
+  );
+  const parsedAmount = parseCurrencyInput(amountRaw);
+  const splitPreview = useMemo(() => {
+    if (!isTargetSharedGroup || type !== 'expense' || !splitEnabled || parsedAmount <= 0 || splitParticipants.length === 0) {
+      return { shares: [], error: null as string | null };
+    }
+    try {
+      const shares = computeExpenseSplits({
+        totalAmount: parsedAmount,
+        mode: splitMode,
+        participants: splitParticipants.map((uid) => ({
+          userId: uid,
+          exactAmount: parseCurrencyInput(splitExactAmounts[uid] ?? '0'),
+          percent: Number((splitPercents[uid] ?? '0').replace(',', '.')) || 0,
+          weight: Number((splitWeights[uid] ?? '1').replace(',', '.')) || 0,
+        })),
+      });
+      return { shares, error: null as string | null };
+    } catch (err) {
+      return { shares: [], error: err instanceof Error ? err.message : 'Verifique os valores do rateio.' };
+    }
+  }, [
+    isTargetSharedGroup,
+    type,
+    splitEnabled,
+    parsedAmount,
+    splitParticipants,
+    splitMode,
+    splitExactAmounts,
+    splitPercents,
+    splitWeights,
+  ]);
 
   const differentMonthLabel = useMemo(() => {
     const [yearStr, monthStr] = date.slice(0, 10).split('-');
@@ -324,6 +480,34 @@ export function QuickTransactionModal({
 
     setSubmitting(true);
     try {
+      let computedSplits:
+        | Array<{ user_id: string; share_amount: number; share_weight?: number | null; share_percent?: number | null }>
+        | undefined;
+      let effectiveSplitMode: SplitMode = 'none';
+
+      if (isTargetSharedGroup && type === 'expense' && splitEnabled) {
+        if (splitParticipants.length === 0) {
+          throw new Error('Selecione ao menos 1 participante para o rateio.');
+        }
+        const computed = computeExpenseSplits({
+          totalAmount: amount,
+          mode: splitMode,
+          participants: splitParticipants.map((uid) => ({
+            userId: uid,
+            exactAmount: parseCurrencyInput(splitExactAmounts[uid] ?? '0'),
+            percent: Number((splitPercents[uid] ?? '0').replace(',', '.')) || 0,
+            weight: Number((splitWeights[uid] ?? '1').replace(',', '.')) || 0,
+          })),
+        });
+        effectiveSplitMode = splitMode;
+        computedSplits = computed.map((s) => ({
+          user_id: s.userId,
+          share_amount: s.shareAmount,
+          share_weight: s.shareWeight ?? null,
+          share_percent: s.sharePercent ?? null,
+        }));
+      }
+
       const payload = {
         group_id: targetGroupId,
         category_id: categoryId || null,
@@ -332,6 +516,9 @@ export function QuickTransactionModal({
         amount,
         description: description.trim(),
         transaction_date: date,
+        paid_by_user_id: targetGroupId ? paidByUserId || user?.id || null : null,
+        split_mode: effectiveSplitMode,
+        splits: computedSplits,
       };
 
       if (editingTransaction) {
@@ -448,7 +635,9 @@ export function QuickTransactionModal({
                     {scanning ? 'Agente IA lendo comprovante...' : 'Foto + Leitura com IA'}
                   </p>
                   <p className="text-[10px] text-emerald-800/80 truncate">
-                    Lê entrada/saída e salva a foto junto no banco de dados
+                    {whatsappLinked
+                      ? 'Dica: envie áudio ou foto direto pro FamiCash no WhatsApp'
+                      : 'Lê valor, data, categoria e salva a foto junto no banco'}
                   </p>
                 </div>
               </div>
@@ -675,6 +864,29 @@ export function QuickTransactionModal({
         )}
 
         <form id="quick-tx-form" onSubmit={handleSubmit} className="space-y-3">
+          {/* Transcrição / origem WhatsApp */}
+          {isEditing && editingTransaction?.source?.startsWith('whatsapp_') && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+                <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                <span>
+                  Registrado via WhatsApp (
+                  {editingTransaction.source === 'whatsapp_audio'
+                    ? 'Áudio'
+                    : editingTransaction.source === 'whatsapp_photo'
+                    ? 'Foto'
+                    : 'Texto'}
+                  )
+                </span>
+              </div>
+              {editingTransaction.source_transcript && (
+                <p className="text-[11px] text-emerald-800 italic">
+                  “{editingTransaction.source_transcript}”
+                </p>
+              )}
+            </div>
+          )}
+
           {/* 1. Destination: Individual vs Família */}
           {!isEditing && (
             <div className="space-y-1.5">
@@ -893,19 +1105,21 @@ export function QuickTransactionModal({
             </div>
           )}
 
-          {bankAccounts.length > 0 && (
+          {scopedAccounts.length > 0 && (
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label htmlFor="quick-tx-account" className="block text-xs font-semibold text-slate-700 mb-1">
                 Conta / Cartão (opcional)
               </label>
               <select
+                id="quick-tx-account"
+                name="bankAccountId"
                 disabled={!canModify}
                 value={bankAccountId}
                 onChange={(e) => setBankAccountId(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white text-slate-700"
               >
                 <option value="">Sem conta/cartão específico</option>
-                {bankAccounts.map((acc) => (
+                {scopedAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.nickname || acc.bank_name}
                     {acc.account_number
@@ -917,16 +1131,182 @@ export function QuickTransactionModal({
             </div>
           )}
 
+          {/* 4b. Rateio do Grupo (apenas despesas em grupo compartilhado com >= 1 membro) */}
+          {isTargetSharedGroup && type === 'expense' && !editingTransaction?.is_settlement && scopedMembers.length > 0 && (
+            <div className="rounded-2xl border border-amber-200/90 bg-amber-50/60 p-2.5 space-y-2">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                  <Scale className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Rateio do Grupo (quem pagou / dividir entre)</span>
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={!canModify}
+                  checked={splitEnabled}
+                  onChange={(e) => setSplitEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+              </label>
+
+              {splitEnabled && (
+                <div className="space-y-2 pt-1 border-t border-amber-200/70">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="split-paid-by" className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                        Pago por
+                      </label>
+                      <select
+                        id="split-paid-by"
+                        disabled={!canModify}
+                        value={paidByUserId}
+                        onChange={(e) => setPaidByUserId(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                      >
+                        {scopedMembers.map((m) => (
+                          <option key={m.user_id} value={m.user_id}>
+                            {m.profile.full_name}
+                            {m.user_id === user?.id ? ' (Você)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <span className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                        Modo de divisão
+                      </span>
+                      <div className="grid grid-cols-4 gap-1 bg-white p-0.5 rounded-xl border border-slate-200 text-[10px] font-bold">
+                        {(
+                          [
+                            { id: 'equal', label: 'Igual' },
+                            { id: 'exact', label: 'R$' },
+                            { id: 'percent', label: '%' },
+                            { id: 'shares', label: 'Cotas' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={!canModify}
+                            onClick={() => setSplitMode(opt.id)}
+                            className={`py-1 rounded-lg transition-colors ${
+                              splitMode === opt.id
+                                ? 'bg-amber-500 text-white'
+                                : 'text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="block text-[10.5px] font-bold text-slate-600">
+                      Participantes ({splitParticipants.length})
+                    </span>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {scopedMembers.map((m) => {
+                        const checked = splitParticipants.includes(m.user_id);
+                        const previewShare = splitPreview.shares.find((s) => s.userId === m.user_id);
+                        return (
+                          <div
+                            key={m.user_id}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
+                              checked
+                                ? 'bg-white border-amber-300'
+                                : 'bg-white/50 border-slate-200 text-slate-400'
+                            }`}
+                          >
+                            <label className="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                              <input
+                                type="checkbox"
+                                disabled={!canModify}
+                                checked={checked}
+                                onChange={() =>
+                                  setSplitParticipants((prev) =>
+                                    prev.includes(m.user_id)
+                                      ? prev.filter((id) => id !== m.user_id)
+                                      : [...prev, m.user_id]
+                                  )
+                                }
+                                className="w-3.5 h-3.5 accent-emerald-600 rounded shrink-0"
+                              />
+                              <span className="truncate font-semibold text-slate-800">
+                                {m.profile.full_name}
+                              </span>
+                            </label>
+
+                            {checked && splitMode === 'equal' && (
+                              <span className="text-[11px] font-bold text-emerald-700 tabular-nums shrink-0">
+                                {previewShare ? formatCurrency(previewShare.shareAmount) : 'R$ 0,00'}
+                              </span>
+                            )}
+                            {checked && splitMode === 'exact' && (
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                disabled={!canModify}
+                                value={splitExactAmounts[m.user_id] ?? ''}
+                                onChange={(e) =>
+                                  setSplitExactAmounts((p) => ({ ...p, [m.user_id]: e.target.value }))
+                                }
+                                placeholder="0,00"
+                                className="w-20 px-2 py-1 rounded-lg border border-slate-200 text-xs text-right tabular-nums"
+                              />
+                            )}
+                            {checked && splitMode === 'percent' && (
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                disabled={!canModify}
+                                value={splitPercents[m.user_id] ?? ''}
+                                onChange={(e) =>
+                                  setSplitPercents((p) => ({ ...p, [m.user_id]: e.target.value }))
+                                }
+                                placeholder="%"
+                                className="w-16 px-2 py-1 rounded-lg border border-slate-200 text-xs text-right tabular-nums"
+                              />
+                            )}
+                            {checked && splitMode === 'shares' && (
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                disabled={!canModify}
+                                value={splitWeights[m.user_id] ?? '1'}
+                                onChange={(e) =>
+                                  setSplitWeights((p) => ({ ...p, [m.user_id]: e.target.value }))
+                                }
+                                placeholder="Cotas"
+                                className="w-16 px-2 py-1 rounded-lg border border-slate-200 text-xs text-right tabular-nums"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {splitPreview.error ? (
+                    <p className="text-[10.5px] font-semibold text-rose-600">{splitPreview.error}</p>
+                  ) : splitPreview.shares.length > 0 ? (
+                    <p className="text-[10.5px] font-semibold text-emerald-800">
+                      Prévia: {splitPreview.shares.length} participante(s) dividindo{' '}
+                      {formatCurrency(parsedAmount)}.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 5. Category Icon Grid */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-semibold text-slate-700">Categoria</label>
               {canModify &&
-                (destination === 'personal'
-                  ? workspace.type === 'personal'
-                  : workspace.type === 'group' &&
-                    selectedGroupId === workspace.group.id &&
-                    (isGroupAdmin || isSuperAdmin)) && (
+                (destination === 'personal' || isGroupAdmin || isSuperAdmin) && (
                   <button
                     type="button"
                     onClick={() => setShowNewCategory((prev) => !prev)}
@@ -959,7 +1339,15 @@ export function QuickTransactionModal({
                       }
                       setCreatingCategory(true);
                       try {
-                        const created = await addCategory(newCategoryName.trim(), type, newCategoryIcon);
+                        const created = await createCategoryForSpace(
+                          targetSpaceGroupId,
+                          newCategoryName.trim(),
+                          type,
+                          newCategoryIcon
+                        );
+                        setScopedCategories((prev) =>
+                          [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+                        );
                         setCategoryId(created.id);
                         setNewCategoryName('');
                         setShowNewCategory(false);

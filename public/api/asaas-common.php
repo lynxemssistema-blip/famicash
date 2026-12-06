@@ -205,6 +205,26 @@ function getAsaasPlanCatalog(): array
             'cycle' => 'YEARLY',
             'description' => 'FamiCash Pacote Amigos 50 Pessoas (Anual 30% OFF)',
         ],
+        'event_15_once' => [
+            'scope' => 'group',
+            'billingMode' => 'ONE_TIME',
+            'durationDays' => 30,
+            'tier' => 'event_15',
+            'maxMembers' => 15,
+            'value' => 14.90,
+            'cycle' => 'ONCE',
+            'description' => 'FamiCash Passe Festa/Viagem 15 Pessoas (30 dias avulso)',
+        ],
+        'event_50_once' => [
+            'scope' => 'group',
+            'billingMode' => 'ONE_TIME',
+            'durationDays' => 30,
+            'tier' => 'event_50',
+            'maxMembers' => 50,
+            'value' => 24.90,
+            'cycle' => 'ONCE',
+            'description' => 'FamiCash Passe Evento Grande 50 Pessoas (30 dias avulso)',
+        ],
     ];
 }
 
@@ -491,7 +511,14 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
     $targetGroupSubId = null;
     $planKey = 'pro_monthly';
 
-    if (preg_match('/^famicash_grp:([0-9a-f\-]{36}):([0-9a-f\-]{36}):([a-z0-9_]+)$/i', $externalRef, $m)) {
+    $isOneTimeEvent = false;
+
+    if (preg_match('/^famicash_evt:([0-9a-f\-]{36}):([0-9a-f\-]{36}):([a-z0-9_]+)$/i', $externalRef, $m)) {
+        $targetGroupSubId = $m[1];
+        $subscriberUserId = $m[2];
+        $planKey = strtolower($m[3]);
+        $isOneTimeEvent = true;
+    } elseif (preg_match('/^famicash_grp:([0-9a-f\-]{36}):([0-9a-f\-]{36}):([a-z0-9_]+)$/i', $externalRef, $m)) {
         $targetGroupSubId = $m[1];
         $subscriberUserId = $m[2];
         $planKey = strtolower($m[3]);
@@ -572,20 +599,29 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
     if ($targetGroupSubId !== null) {
         $planMeta = $catalog[$planKey] ?? null;
         if (!$planMeta || ($planMeta['scope'] ?? '') !== 'group') {
-            $isAnnual = $amount >= 100 || str_contains(mb_strtolower($description), 'anual');
-            $planMeta = $catalog[$isAnnual ? 'group_2_yearly' : 'group_2_monthly'];
+            if ($isOneTimeEvent) {
+                $planMeta = $catalog[$amount >= 20 ? 'event_50_once' : 'event_15_once'];
+            } else {
+                $isAnnual = $amount >= 100 || str_contains(mb_strtolower($description), 'anual');
+                $planMeta = $catalog[$isAnnual ? 'group_2_yearly' : 'group_2_monthly'];
+            }
         }
-        $isYearly = ($planMeta['cycle'] ?? 'MONTHLY') === 'YEARLY'
+        $isOneTimePlan = $isOneTimeEvent || (($planMeta['billingMode'] ?? 'SUBSCRIPTION') === 'ONE_TIME');
+        $isYearly = !$isOneTimePlan && (
+            ($planMeta['cycle'] ?? 'MONTHLY') === 'YEARLY'
             || str_ends_with($planKey, '_yearly')
             || $amount >= 100
-            || str_contains(mb_strtolower($description), 'anual');
+            || str_contains(mb_strtolower($description), 'anual')
+        );
 
         $groupPatch = [];
-        if ($subscriptionId !== '') {
+        if ($subscriptionId !== '' && !$isOneTimePlan) {
             $groupPatch['asaas_subscription_id'] = $subscriptionId;
         }
         if ($isPaid) {
-            $days = $isYearly ? '+1 year +3 days' : '+1 month +3 days';
+            $days = $isOneTimePlan
+                ? ('+' . max(1, (int) ($planMeta['durationDays'] ?? 30)) . ' days')
+                : ($isYearly ? '+1 year +3 days' : '+1 month +3 days');
             $groupPatch['plan_tier'] = $planMeta['tier'];
             $groupPatch['max_members'] = (int) $planMeta['maxMembers'];
             $groupPatch['plan_status'] = 'active';
@@ -673,6 +709,7 @@ function syncPaymentToFamiCash(array $config, array $payment, string $eventType,
     if ($onlyGroupFilter) {
         $passesGroup = str_starts_with($externalRef, 'famicash_sub:')
             || str_starts_with($externalRef, 'famicash_grp:')
+            || str_starts_with($externalRef, 'famicash_evt:')
             || ($asaasCustomer !== null && customerBelongsToGroup($asaasCustomer, $targetGroupName));
     }
 

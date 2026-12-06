@@ -12,7 +12,10 @@ import type {
   GoalContribution,
   GoalInput,
   GoalWithContributions,
+  GroupMode,
   GroupPlanTier,
+  GroupSettlement,
+  GroupSettlementInput,
   InvestmentSimulation,
   InvestmentSimulationInput,
   MonthPeriod,
@@ -24,6 +27,8 @@ import type {
   SpaceKind,
   Transaction,
   TransactionInput,
+  TransactionSplit,
+  TransactionSplitInput,
   TransactionType,
   TransactionWithRelations,
   UserGroupMembership,
@@ -54,7 +59,8 @@ export interface DataService {
   signUp(
     email: string,
     password: string,
-    fullName: string
+    fullName: string,
+    phone: string
   ): Promise<{ user: AuthUser | null; needsEmailConfirmation: boolean; alreadyRegistered?: boolean }>;
   requestTemporaryPassword(email: string): Promise<{ message: string; demoTempPassword?: string }>;
   completePasswordChange(userId: string, newPassword: string): Promise<Profile>;
@@ -63,7 +69,15 @@ export interface DataService {
 
   // Profile, Super Admin & LGPD Access Control
   getProfile(userId: string): Promise<Profile>;
-  updateProfile(userId: string, updates: Partial<Pick<Profile, 'full_name' | 'monthly_budget_limit' | 'avatar_url'>>): Promise<Profile>;
+  updateProfile(
+    userId: string,
+    updates: Partial<
+      Pick<
+        Profile,
+        'full_name' | 'monthly_budget_limit' | 'avatar_url' | 'phone' | 'pix_key_type' | 'pix_key' | 'pix_city'
+      >
+    >
+  ): Promise<Profile>;
   setUserPlanTier?(targetUserId: string, planTier: PlanTier): Promise<Profile>;
   updateUserAccessBySuperAdmin(targetUserId: string, access: UserAccessUpdate): Promise<Profile>;
   updateGroupAccessBySuperAdmin(groupId: string, access: GroupAccessUpdate): Promise<FamilyGroup>;
@@ -93,11 +107,17 @@ export interface DataService {
     userId: string,
     name: string,
     monthlyBudgetLimit: number,
-    spaceKind?: SpaceKind
+    spaceKind?: SpaceKind,
+    groupMode?: GroupMode,
+    eventDate?: string | null
   ): Promise<UserGroupMembership>;
   joinGroupByCode(userId: string, inviteCode: string): Promise<string>;
-  updateGroup(groupId: string, updates: Partial<Pick<FamilyGroup, 'name' | 'monthly_budget_limit'>>): Promise<FamilyGroup>;
+  updateGroup(
+    groupId: string,
+    updates: Partial<Pick<FamilyGroup, 'name' | 'monthly_budget_limit' | 'group_mode' | 'event_date'>>
+  ): Promise<FamilyGroup>;
   regenerateInviteCode(groupId: string): Promise<string>;
+  rotatePublicSplitToken(groupId: string): Promise<string>;
   getGroupMembers(groupId: string): Promise<FamilyMemberWithProfile[]>;
   updateMemberPermission(memberId: string, canViewGroupBalance: boolean): Promise<void>;
   removeMember(memberId: string): Promise<void>;
@@ -162,4 +182,20 @@ export interface DataService {
     input: InvestmentSimulationInput
   ): Promise<InvestmentSimulation>;
   deleteInvestmentSimulation(simulationId: string): Promise<void>;
+
+  // Group Splits & Pix Settlements
+  getGroupSplitData(groupId: string): Promise<{
+    splitTransactions: TransactionWithRelations[];
+    splits: TransactionSplit[];
+    settlements: GroupSettlement[];
+  }>;
+  saveTransactionSplits(
+    transactionId: string,
+    groupId: string,
+    splits: TransactionSplitInput[]
+  ): Promise<TransactionSplit[]>;
+  recordGroupSettlement(
+    userId: string,
+    input: GroupSettlementInput
+  ): Promise<GroupSettlement>;
 }

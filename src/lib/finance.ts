@@ -32,13 +32,14 @@ export function filterTransactionsByMonth<T extends Pick<Transaction, 'transacti
 }
 
 export function calculateMonthlySummary(
-  transactions: Pick<Transaction, 'type' | 'amount'>[],
+  transactions: Pick<Transaction, 'type' | 'amount' | 'is_settlement'>[],
   monthlyBudgetLimit = 0
 ): MonthlySummary {
   let totalIncome = 0;
   let totalExpense = 0;
 
   for (const tx of transactions) {
+    if (tx.is_settlement) continue; // Acertos Pix de rateio não distorcem receitas/despesas do Semáforo
     const amount = Number(tx.amount) || 0;
     if (tx.type === 'income') {
       totalIncome += amount;

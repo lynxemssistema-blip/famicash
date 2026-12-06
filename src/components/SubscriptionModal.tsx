@@ -18,6 +18,7 @@ import { useApp } from '../context/AppContext';
 import { formatCurrency, formatDateBR } from '../lib/format';
 import {
   BILLING_PLANS,
+  EVENT_PASS_PACKAGES,
   formatCpfCnpj,
   getEffectiveGroupMaxMembers,
   getGroupPlanTierLabel,
@@ -25,6 +26,7 @@ import {
   GROUP_PACKAGES,
   isGroupBillingPlan,
   isGroupPlanActive,
+  isOneTimeBillingPlan,
   isValidCpfCnpj,
   PRO_ANNUAL_DISCOUNT_PERCENT,
   PRO_MONTHLY_PRICE,
@@ -32,6 +34,7 @@ import {
   PRO_YEARLY_PRICE,
   PRO_YEARLY_SAVINGS,
 } from '../lib/plans';
+import { formatBrPhoneInput } from '../lib/phone';
 import {
   cancelAsaasSubscription,
   checkAsaasSubscriptionStatus,
@@ -79,14 +82,14 @@ export function SubscriptionModal({
   const [scopeTab, setScopeTab] = useState<'group' | 'personal'>(() =>
     isGroupBillingPlan(initialPlan) ? 'group' : 'personal'
   );
-  const [groupCycle, setGroupCycle] = useState<'yearly' | 'monthly'>(() =>
-    initialPlan.endsWith('_monthly') ? 'monthly' : 'yearly'
+  const [groupCycle, setGroupCycle] = useState<'yearly' | 'monthly' | 'event'>(() =>
+    initialPlan.startsWith('event_') ? 'event' : initialPlan.endsWith('_monthly') ? 'monthly' : 'yearly'
   );
   const [selectedPlan, setSelectedPlan] = useState<BillingPlanKey>(initialPlan);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [billingType, setBillingType] = useState<'PIX' | 'CREDIT_CARD'>('PIX');
   const [cpfCnpj, setCpfCnpj] = useState('');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(() => formatBrPhoneInput(profile?.phone ?? ''));
 
   const [submitting, setSubmitting] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -100,7 +103,16 @@ export function SubscriptionModal({
     if (!open) return;
     const isGrp = isGroupBillingPlan(initialPlan);
     setScopeTab(isGrp ? 'group' : 'personal');
-    setGroupCycle(initialPlan.endsWith('_monthly') ? 'monthly' : 'yearly');
+    setGroupCycle(
+      initialPlan.startsWith('event_')
+        ? 'event'
+        : initialPlan.endsWith('_monthly')
+        ? 'monthly'
+        : 'yearly'
+    );
+    if (profile?.phone && !phone) {
+      setPhone(formatBrPhoneInput(profile.phone));
+    }
     setSelectedPlan(initialPlan);
     const defaultGrpId =
       initialGroupId ||
@@ -131,8 +143,12 @@ export function SubscriptionModal({
     }
   }
 
-  function handleCycleSwitch(nextCycle: 'yearly' | 'monthly') {
+  function handleCycleSwitch(nextCycle: 'yearly' | 'monthly' | 'event') {
     setGroupCycle(nextCycle);
+    if (nextCycle === 'event') {
+      setSelectedPlan(selectedPlan === 'event_50_once' ? 'event_50_once' : 'event_15_once');
+      return;
+    }
     const pkg =
       GROUP_PACKAGES.find((p) => p.monthlyKey === selectedPlan || p.yearlyKey === selectedPlan) ??
       GROUP_PACKAGES[1];
@@ -274,13 +290,13 @@ export function SubscriptionModal({
               <Crown className="w-5 h-5 text-amber-300" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base font-extrabold truncate">Planos Individuais &amp; Pacotes de Grupo</h2>
-              <p className="text-[11px] text-emerald-200/80 truncate">
+              <h2 className="text-sm sm:text-base font-extrabold truncate">Planos &amp; Pacotes FamiCash</h2>
+              <p className="text-[10.5px] text-emerald-200/80 truncate">
                 {isSuperAdmin
                   ? 'Acesso Super Admin ilimitado'
                   : isPersonalPro || isGroupPro
-                  ? 'Mesmas opções e upgrades disponíveis via Asaas'
-                  : 'Escolha Individual Pro ou Pacote de Grupo (2 a 50 pessoas)'}
+                  ? 'Upgrades e passes avulsos via Asaas'
+                  : 'Individual Pro, Pacotes (2–50p) ou Passe Evento'}
               </p>
             </div>
           </div>
@@ -601,15 +617,15 @@ export function SubscriptionModal({
             <form onSubmit={handleStartCheckout} className="space-y-4">
               {scopeTab === 'group' ? (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="text-xs font-bold text-slate-700">
-                      Escolha o tamanho do grupo
+                      Modalidade do grupo
                     </label>
-                    <div className="inline-flex bg-slate-100 p-0.5 rounded-xl text-[11px] font-bold">
+                    <div className="inline-flex bg-slate-100 p-0.5 rounded-xl text-[10.5px] font-bold">
                       <button
                         type="button"
                         onClick={() => handleCycleSwitch('monthly')}
-                        className={`px-2.5 py-1 rounded-lg transition-all ${
+                        className={`px-2 py-1 rounded-lg transition-all ${
                           groupCycle === 'monthly'
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-500'
@@ -620,7 +636,7 @@ export function SubscriptionModal({
                       <button
                         type="button"
                         onClick={() => handleCycleSwitch('yearly')}
-                        className={`px-2.5 py-1 rounded-lg transition-all ${
+                        className={`px-2 py-1 rounded-lg transition-all ${
                           groupCycle === 'yearly'
                             ? 'bg-emerald-600 text-white shadow-xs'
                             : 'text-emerald-700'
@@ -628,61 +644,111 @@ export function SubscriptionModal({
                       >
                         Anual ({GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF)
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCycleSwitch('event')}
+                        className={`px-2 py-1 rounded-lg transition-all ${
+                          groupCycle === 'event'
+                            ? 'bg-amber-500 text-white shadow-xs'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        Passe Evento
+                      </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {GROUP_PACKAGES.map((pkg) => {
-                      const planKey = groupCycle === 'yearly' ? pkg.yearlyKey : pkg.monthlyKey;
-                      const isSelected = selectedPlan === planKey;
-                      return (
-                        <button
-                          key={pkg.tier}
-                          type="button"
-                          onClick={() => setSelectedPlan(planKey)}
-                          className={`text-left p-3 rounded-2xl border-2 transition-all ${
-                            isSelected
-                              ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 mb-1">
-                            <span className="text-xs font-extrabold text-slate-900">
-                              {pkg.title}
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
-                                groupCycle === 'yearly'
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-200 text-slate-700'
+                  {groupCycle === 'event' ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                        <strong>Pagamento único (sem renovação automática):</strong> libera o grupo e todos os recursos Pro (Notinha IA, Rateio + Pix e WhatsApp) por <strong>30 dias</strong>.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {EVENT_PASS_PACKAGES.map((evt) => {
+                          const isSelected = selectedPlan === evt.key;
+                          return (
+                            <button
+                              key={evt.key}
+                              type="button"
+                              onClick={() => setSelectedPlan(evt.key)}
+                              className={`text-left p-3 rounded-2xl border-2 transition-all ${
+                                isSelected
+                                  ? 'border-amber-500 bg-amber-50/70 shadow-sm'
+                                  : 'border-slate-200 bg-white hover:bg-slate-50'
                               }`}
                             >
+                              <div className="flex items-center justify-between gap-1 mb-1">
+                                <span className="text-xs font-extrabold text-slate-900">
+                                  {evt.shortTitle}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-500 text-white">
+                                  30 DIAS AVULSO
+                                </span>
+                              </div>
+                              <p className="text-base font-extrabold text-amber-700 tabular-nums leading-tight">
+                                {formatCurrency(evt.price)}
+                                <span className="text-[11px] font-semibold text-slate-500"> único</span>
+                              </p>
+                              <p className="text-[10px] text-slate-600 mt-1">{evt.description}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {GROUP_PACKAGES.map((pkg) => {
+                        const planKey = groupCycle === 'yearly' ? pkg.yearlyKey : pkg.monthlyKey;
+                        const isSelected = selectedPlan === planKey;
+                        return (
+                          <button
+                            key={pkg.tier}
+                            type="button"
+                            onClick={() => setSelectedPlan(planKey)}
+                            className={`text-left p-3 rounded-2xl border-2 transition-all ${
+                              isSelected
+                                ? 'border-emerald-600 bg-emerald-50/70 shadow-sm'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {pkg.title}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
+                                  groupCycle === 'yearly'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {groupCycle === 'yearly'
+                                  ? `${GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF`
+                                  : `Até ${pkg.maxMembers}p`}
+                              </span>
+                            </div>
+                            <p className="text-base font-extrabold text-emerald-700 tabular-nums leading-tight">
+                              {formatCurrency(
+                                groupCycle === 'yearly' ? pkg.yearlyPrice : pkg.monthlyPrice
+                              )}
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {groupCycle === 'yearly' ? '/ano' : '/mês'}
+                              </span>
+                            </p>
+                            <p className="text-[10px] text-slate-600 mt-0.5">
                               {groupCycle === 'yearly'
-                                ? `${GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF`
-                                : `Até ${pkg.maxMembers}p`}
-                            </span>
-                          </div>
-                          <p className="text-base font-extrabold text-emerald-700 tabular-nums leading-tight">
-                            {formatCurrency(
-                              groupCycle === 'yearly' ? pkg.yearlyPrice : pkg.monthlyPrice
-                            )}
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              {groupCycle === 'yearly' ? '/ano' : '/mês'}
-                            </span>
-                          </p>
-                          <p className="text-[10px] text-slate-600 mt-0.5">
-                            {groupCycle === 'yearly'
-                              ? `${formatCurrency(pkg.yearlyMonthlyEquiv)}/mês • economize ${formatCurrency(
-                                  pkg.yearlySavings
-                                )}`
-                              : `Até ${pkg.maxMembers} pessoas • ${formatCurrency(
-                                  pkg.yearlyMonthlyEquiv
-                                )}/mês no anual`}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                                ? `${formatCurrency(pkg.yearlyMonthlyEquiv)}/mês • economize ${formatCurrency(
+                                    pkg.yearlySavings
+                                  )}`
+                                : `Até ${pkg.maxMembers} pessoas • ${formatCurrency(
+                                    pkg.yearlyMonthlyEquiv
+                                  )}/mês no anual`}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -750,6 +816,10 @@ export function SubscriptionModal({
                   <span className="flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     Mesmas opções completas tanto para quem começa no Grátis quanto no Pago
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    Rateio inteligente + Pix Copia e Cola + Assistente ilimitado no WhatsApp
                   </span>
                   <span className="flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -846,6 +916,8 @@ export function SubscriptionModal({
                 <span>
                   {submitting
                     ? 'Gerando cobrança...'
+                    : isOneTimeBillingPlan(selectedPlan)
+                    ? `Ativar ${planOption.title} (${formatCurrency(planOption.price)})`
                     : `Assinar ${planOption.title} (${formatCurrency(planOption.price)})`}
                 </span>
               </button>

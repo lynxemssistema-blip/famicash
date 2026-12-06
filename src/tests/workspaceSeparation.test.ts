@@ -147,7 +147,7 @@ describe('multi-account & shared group strict data separation', () => {
     });
 
     // Already-registered user attempts signup form with their existing e-mail
-    const signUpAttempt = await demoService.signUp('maria@familia.demo', 'secret123', 'Maria');
+    const signUpAttempt = await demoService.signUp('maria@familia.demo', 'secret123', 'Maria', '31995574906');
     expect(signUpAttempt.alreadyRegistered).toBe(true);
     expect(signUpAttempt.user).toBeNull();
     expect(signUpAttempt.needsEmailConfirmation).toBe(false);

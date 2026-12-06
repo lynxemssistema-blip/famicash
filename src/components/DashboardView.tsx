@@ -7,8 +7,10 @@ import {
   Crown,
   FileBarChart2,
   Landmark,
+  MessageCircle,
   Plus,
   ReceiptText,
+  Scale,
   Sparkles,
   TrendingUp,
   Users,
@@ -41,6 +43,8 @@ interface DashboardViewProps {
   onEditTransaction: (tx: TransactionWithRelations) => void;
   onViewReceipt: (tx: TransactionWithRelations) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
+  onOpenGroupSplit: () => void;
+  onOpenWhatsAppSetup: () => void;
 }
 
 export function DashboardView({
@@ -52,14 +56,20 @@ export function DashboardView({
   onEditTransaction,
   onViewReceipt,
   onContributeGoal,
+  onOpenGroupSplit,
+  onOpenWhatsAppSetup,
 }: DashboardViewProps) {
   const {
+    user,
     workspace,
     isSharedGroup,
     transactions,
     scheduledItems,
+    groupSplitSummary,
+    whatsappLinked,
     isPro,
     isPersonalPro,
+    isGroupPro,
     isSuperAdmin,
     activeGroupMaxMembers,
     hideValues,
@@ -70,8 +80,14 @@ export function DashboardView({
   } = useApp();
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [payingId, setPayingId] = useState<string | null>(null);
+  const [dismissedWaTip, setDismissedWaTip] = useState(false);
 
   const isGroup = isSharedGroup;
+  const mySplitBalance = groupSplitSummary.memberBalances.find((m) => m.userId === user?.id);
+  const showSplitCard =
+    isGroup &&
+    (groupSplitSummary.splitTransactionCount > 0 ||
+      (workspace.type === 'group' && workspace.group.group_mode === 'event'));
   const recentTransactions = transactions.slice(0, 6);
   const upcomingSchedules = scheduledItems
     .filter((item) => item.status === 'active')
@@ -177,30 +193,88 @@ export function DashboardView({
           </button>
         </div>
 
-        {/* Free Real Investments Simulator Shortcut */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('investments')}
-          className="mt-1.5 w-full rounded-xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 hover:from-emerald-950 hover:to-teal-900 text-white px-2.5 py-2 flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition-all"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-3.5 h-3.5 text-emerald-200" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <p className="text-[11px] font-extrabold truncate">Simulador de Investimentos</p>
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold shrink-0">
-                  Novo • Grátis
-                </span>
+        {/* Resumo do Rateio & Acerto Pix (apenas em Grupos com rateio ativo ou modo Evento) */}
+        {showSplitCard && (
+          <button
+            type="button"
+            onClick={onOpenGroupSplit}
+            className="mt-1.5 w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <Scale className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-extrabold text-amber-950 truncate">
+                  {groupSplitSummary.splitTransactionCount === 0
+                    ? 'Grupo Evento • Pronto para rateio com Pix'
+                    : mySplitBalance && mySplitBalance.netBalance > 0.01
+                    ? `Rateio: você tem +${formatDisplayCurrency(mySplitBalance.netBalance, hideValues)} a receber`
+                    : mySplitBalance && mySplitBalance.netBalance < -0.01
+                    ? `Rateio: você deve ${formatDisplayCurrency(Math.abs(mySplitBalance.netBalance), hideValues)}`
+                    : `Rateio quitado • ${groupSplitSummary.splitTransactionCount} despesa(s)`}
+                </p>
+                <p className="text-[9.5px] text-amber-800 truncate">
+                  {groupSplitSummary.suggestedTransfers.length > 0
+                    ? `${groupSplitSummary.suggestedTransfers.length} acerto(s) pendente(s) via Pix Copia e Cola`
+                    : 'Abrir painel de Rateio, Pix e Link para convidados'}
+                </p>
               </div>
-              <p className="text-[9px] text-emerald-100/90 truncate">
-                Poupança, CDB, Tesouro e LCI/LCA com impostos reais
-              </p>
             </div>
+            <ChevronRight className="w-4 h-4 text-amber-700 shrink-0" />
+          </button>
+        )}
+
+        {/* Free Real Investments Simulator Shortcut (only in Personal space to reduce duplication in Groups) */}
+        {!isGroup && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('investments')}
+            className="mt-1.5 w-full rounded-xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 hover:from-emerald-950 hover:to-teal-900 text-white px-2.5 py-2 flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition-all"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                <TrendingUp className="w-3.5 h-3.5 text-emerald-200" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-[11px] font-extrabold truncate">Simulador de Investimentos</p>
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold shrink-0">
+                    Novo • Grátis
+                  </span>
+                </div>
+                <p className="text-[9px] text-emerald-100/90 truncate">
+                  Poupança, CDB, Tesouro e LCI/LCA com impostos reais
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+          </button>
+        )}
+
+        {/* Atalho suave para conectar Assistente WhatsApp */}
+        {!whatsappLinked && !dismissedWaTip && (
+          <div className="mt-1.5 rounded-xl bg-emerald-50/90 border border-emerald-200/80 px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpenWhatsAppSetup}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left"
+            >
+              <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span className="text-[10.5px] font-bold text-emerald-950 truncate">
+                Lançar por áudio ou foto direto no WhatsApp →
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedWaTip(true)}
+              aria-label="Fechar dica do WhatsApp"
+              className="text-[10px] font-bold text-emerald-700 px-1"
+            >
+              ✕
+            </button>
           </div>
-          <ChevronRight className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-        </button>
+        )}
       </div>
 
       {/* Upcoming Financings, Debt Installments & Recurring Bills */}
@@ -338,6 +412,8 @@ export function DashboardView({
               <Crown className="w-2.5 h-2.5 text-amber-300" />
               {isSuperAdmin
                 ? 'FamiCash Super Admin'
+                : isGroup && isGroupPro
+                ? 'Pacote do Grupo Ativo'
                 : isPersonalPro
                 ? 'FamiCash Pro Individual Ativo'
                 : isPro

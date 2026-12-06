@@ -85,6 +85,8 @@ export function SuperAdminWhatsAppPanel() {
   const [apiUrl, setApiUrl] = useState('');
   const [globalApiKey, setGlobalApiKey] = useState('');
   const [defaultInstance, setDefaultInstance] = useState('Suporte Lynx');
+  const [assistantInstance, setAssistantInstance] = useState('');
+  const [assistantPhone, setAssistantPhone] = useState('');
   const [defaultDisplayName, setDefaultDisplayName] = useState('Lynx EMS Sistema');
   const [instanceToken, setInstanceToken] = useState('');
   const [minDelaySec, setMinDelaySec] = useState(MIN_WA_DELAY_SECONDS);
@@ -139,6 +141,8 @@ export function SuperAdminWhatsAppPanel() {
         if (options?.hydrateSettings !== false) {
           setApiUrl(data.settings.api_url || '');
           setDefaultInstance(data.settings.default_instance || 'Suporte Lynx');
+          setAssistantInstance(data.settings.assistant_instance || '');
+          setAssistantPhone(data.settings.assistant_phone || '');
           setDefaultDisplayName(data.settings.default_display_name || 'Lynx EMS Sistema');
           setMinDelaySec(
             Math.max(HARD_MIN_WA_DELAY_SECONDS, data.settings.min_delay_seconds || MIN_WA_DELAY_SECONDS)
@@ -288,6 +292,8 @@ export function SuperAdminWhatsAppPanel() {
         api_url: apiUrl.trim(),
         global_api_key: globalApiKey.trim() || undefined,
         default_instance: defaultInstance.trim() || 'Suporte Lynx',
+        assistant_instance: assistantInstance.trim() || undefined,
+        assistant_phone: assistantPhone.trim() || undefined,
         default_display_name: defaultDisplayName.trim() || 'Lynx EMS Sistema',
         instance_token: instanceToken.trim() || undefined,
         min_delay_seconds: minDelaySec,
@@ -736,6 +742,33 @@ export function SuperAdminWhatsAppPanel() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                  Instância Assistente IA (opcional — padrão: {defaultInstance})
+                </label>
+                <input
+                  type="text"
+                  value={assistantInstance}
+                  onChange={(e) => setAssistantInstance(e.target.value)}
+                  placeholder="Deixe vazio para usar a instância principal"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                  Número WhatsApp do Bot (para links wa.me)
+                </label>
+                <input
+                  type="text"
+                  value={assistantPhone}
+                  onChange={(e) => setAssistantPhone(e.target.value)}
+                  placeholder="Ex.: 5531999990000"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+            </div>
+
             {overview?.settings.cron_url_hint && (
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -753,6 +786,29 @@ export function SuperAdminWhatsAppPanel() {
                     showToast('URL do Cron copiada!');
                   }}
                   className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {overview?.settings.alerts_cron_url_hint && (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold text-emerald-900">
+                    Cron Alertas Assistente ({overview.verified_assistant_users ?? 0} usuário(s) conectado(s)):
+                  </p>
+                  <p className="text-[10px] font-mono text-emerald-800 truncate">
+                    {overview.settings.alerts_cron_url_hint}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(overview.settings.alerts_cron_url_hint || '');
+                    showToast('URL do Cron de Alertas copiada!');
+                  }}
+                  className="p-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-700 shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>

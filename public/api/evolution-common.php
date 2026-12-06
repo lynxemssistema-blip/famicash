@@ -26,6 +26,8 @@ function getMergedEvolutionSettings(array $config): array
         'api_url' => rtrim((string) ($config['EVOLUTION_API_URL'] ?? ''), '/'),
         'global_api_key' => trim((string) ($config['EVOLUTION_API_KEY'] ?? '')),
         'default_instance' => trim((string) ($config['EVOLUTION_DEFAULT_INSTANCE'] ?? 'Suporte Lynx')) ?: 'Suporte Lynx',
+        'assistant_instance' => '',
+        'assistant_phone' => '',
         'instance_token' => trim((string) ($config['EVOLUTION_INSTANCE_TOKEN'] ?? '')),
         'instance_aliases' => [
             'Suporte Lynx' => trim((string) ($config['EVOLUTION_DISPLAY_NAME'] ?? 'Lynx EMS Sistema')) ?: 'Lynx EMS Sistema',
@@ -47,6 +49,12 @@ function getMergedEvolutionSettings(array $config): array
             }
             if (!empty($row['default_instance'])) {
                 $defaults['default_instance'] = trim((string) $row['default_instance']);
+            }
+            if (!empty($row['assistant_instance'])) {
+                $defaults['assistant_instance'] = trim((string) $row['assistant_instance']);
+            }
+            if (!empty($row['assistant_phone'])) {
+                $defaults['assistant_phone'] = normalizeWhatsappPhone((string) $row['assistant_phone']);
             }
             if (!empty($row['instance_token'])) {
                 $defaults['instance_token'] = trim((string) $row['instance_token']);

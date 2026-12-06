@@ -37,6 +37,7 @@ import {
 } from '../lib/plans';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { DPO_CONTACT_EMAIL } from '../lib/lgpd';
+import { formatBrPhoneInput, isValidBrPhone } from '../lib/phone';
 import type { BillingPlanKey } from '../types/database';
 import { PrivacyTermsModal, type LegalModalTab } from './PrivacyTermsModal';
 
@@ -218,6 +219,7 @@ export function AuthScreen() {
   const [tab, setTab] = useState<AuthTab>('login');
   const [groupPlanCycle, setGroupPlanCycle] = useState<'yearly' | 'monthly'>('yearly');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalModalTab | null>(null);
@@ -268,6 +270,10 @@ export function AuthScreen() {
         }
         await signInWithPassword(email.trim(), password);
       } else if (tab === 'signup') {
+        if (!isValidBrPhone(phone)) {
+          setErrorMsg('Informe um número de WhatsApp / telefone brasileiro válido com DDD (ex.: (31) 99557-4906).');
+          return;
+        }
         if (!acceptedTerms) {
           setErrorMsg('Para criar sua conta, leia e aceite a Política de Privacidade (LGPD) e os Termos de Uso.');
           return;
@@ -280,7 +286,7 @@ export function AuthScreen() {
         const derivedName = cleanEmail.split('@')[0] || 'Usuário';
         let res: { needsEmailConfirmation: boolean; alreadyRegistered?: boolean };
         try {
-          res = await signUp(cleanEmail, password, derivedName);
+          res = await signUp(cleanEmail, password, derivedName, phone);
         } catch (signUpErr) {
           const rawMsg = signUpErr instanceof Error ? signUpErr.message : '';
           if (/já está cadastrado|already registered/i.test(rawMsg)) {
@@ -468,8 +474,8 @@ export function AuthScreen() {
                 <p className="text-xs text-slate-500">
                   {tab === 'signup'
                     ? pendingInviteCode
-                      ? 'Cadastre-se (ou informe seu e-mail já cadastrado) para liberar o acesso ao grupo.'
-                      : 'Cadastro simples apenas com seu e-mail e senha.'
+                      ? 'Cadastre-se com seu e-mail e WhatsApp para liberar o acesso ao grupo.'
+                      : 'Cadastro rápido com e-mail, WhatsApp com DDD e senha.'
                     : tab === 'recover'
                     ? 'Enviaremos uma senha temporária para você entrar e definir sua nova senha.'
                     : pendingInviteCode
@@ -534,11 +540,16 @@ export function AuthScreen() {
 
               <form onSubmit={handleSubmit} className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail</label>
+                  <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                    E-mail
+                  </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
+                      id="auth-email"
+                      name="email"
                       type="email"
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="voce@email.com"
@@ -548,10 +559,38 @@ export function AuthScreen() {
                   </div>
                 </div>
 
+                {tab === 'signup' && (
+                  <div>
+                    <label htmlFor="auth-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+                      WhatsApp / Telefone com DDD <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Smartphone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="auth-phone"
+                        name="phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel-national"
+                        value={phone}
+                        onChange={(e) => setPhone(formatBrPhoneInput(e.target.value))}
+                        placeholder="(31) 99557-4906"
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        required
+                      />
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 mt-1">
+                      Obrigatório para integração com o Assistente WhatsApp, convites e avisos de rateio.
+                    </p>
+                  </div>
+                )}
+
                 {tab !== 'recover' && (
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-700">Senha</label>
+                      <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
+                        Senha
+                      </label>
                       {tab === 'login' && (
                         <button
                           type="button"
@@ -569,7 +608,10 @@ export function AuthScreen() {
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
+                        id="auth-password"
+                        name="password"
                         type="password"
+                        autoComplete={tab === 'signup' ? 'new-password' : 'current-password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={tab === 'signup' ? 'Mínimo 6 caracteres' : 'Sua senha'}

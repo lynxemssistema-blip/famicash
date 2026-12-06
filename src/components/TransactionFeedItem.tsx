@@ -1,4 +1,4 @@
-import { Camera, CheckCircle2 } from 'lucide-react';
+import { Camera, CheckCircle2, MessageCircle, Scale } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
 import { CategoryIcon } from './CategoryIcon';
@@ -24,6 +24,16 @@ export function TransactionFeedItem({
   const categoryName = transaction.category?.name || (isIncome ? 'Receita' : 'Despesa');
   const hasReceipt = Boolean(transaction.receipt_path);
   const isReconciled = Boolean(transaction.reconciled);
+  const isSettlement = Boolean(transaction.is_settlement);
+  const splitCount = transaction.splits?.length ?? 0;
+  const hasSplit = !isSettlement && splitCount > 0;
+  const isFromWhatsApp = Boolean(transaction.source?.startsWith('whatsapp_'));
+  const waLabel =
+    transaction.source === 'whatsapp_audio'
+      ? 'Áudio'
+      : transaction.source === 'whatsapp_photo'
+      ? 'Foto'
+      : 'Texto';
 
   return (
     <div
@@ -52,6 +62,37 @@ export function TransactionFeedItem({
             <p className="text-xs font-semibold text-slate-900 truncate">
               {transaction.description}
             </p>
+            {isSettlement && (
+              <span
+                title="Acerto Pix de rateio entre participantes (não altera o Semáforo)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[9px] font-bold shrink-0"
+              >
+                <CheckCircle2 className="w-2.5 h-2.5" />
+                <span>Acerto Pix</span>
+              </span>
+            )}
+            {hasSplit && (
+              <span
+                title={`Despesa rateada entre ${splitCount} participante(s)`}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold shrink-0"
+              >
+                <Scale className="w-2.5 h-2.5" />
+                <span>Rateio ({splitCount}p)</span>
+              </span>
+            )}
+            {isFromWhatsApp && (
+              <span
+                title={
+                  transaction.source_transcript
+                    ? `Via WhatsApp (${waLabel}): "${transaction.source_transcript}"`
+                    : `Lançado via WhatsApp (${waLabel})`
+                }
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold shrink-0"
+              >
+                <MessageCircle className="w-2.5 h-2.5" />
+                <span>WhatsApp · {waLabel}</span>
+              </span>
+            )}
             {isReconciled && (
               <span
                 title={

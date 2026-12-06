@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, Lock, Users, X } from 'lucide-react';
+import { KeyRound, Lock, PartyPopper, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { parseCurrencyInput } from '../lib/format';
 import { FREE_MAX_GROUPS } from '../lib/plans';
+import type { GroupMode } from '../types/database';
 
 interface GroupActionModalProps {
   open: boolean;
@@ -20,6 +21,8 @@ export function GroupActionModal({
   const { sharedGroups, isPro, createPersonalAccount, createGroup, joinGroup, showToast } = useApp();
   const [tab, setTab] = useState<'personal' | 'create' | 'join'>(initialMode);
   const [groupName, setGroupName] = useState('');
+  const [groupMode, setGroupMode] = useState<GroupMode>('continuous');
+  const [eventDate, setEventDate] = useState('');
   const [budgetRaw, setBudgetRaw] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -59,9 +62,11 @@ export function GroupActionModal({
           return;
         }
         const limit = parseCurrencyInput(budgetRaw);
-        await createGroup(groupName.trim(), limit);
+        await createGroup(groupName.trim(), limit, groupMode, groupMode === 'event' ? eventDate || null : null);
         setGroupName('');
         setBudgetRaw('');
+        setGroupMode('continuous');
+        setEventDate('');
         onClose();
       } else {
         if (!inviteCode.trim()) {
@@ -166,10 +171,12 @@ export function GroupActionModal({
           ) : tab === 'create' ? (
             <>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label htmlFor="group-create-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Nome do Grupo Compartilhado
                 </label>
                 <input
+                  id="group-create-name"
+                  name="groupName"
                   type="text"
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
@@ -178,11 +185,72 @@ export function GroupActionModal({
                   required
                 />
               </div>
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Modo do Grupo
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('continuous')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      groupMode === 'continuous'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <p className="text-xs font-bold flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Casa / Contínuo</span>
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Família, casal ou república mensal
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('event')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      groupMode === 'event'
+                        ? 'border-amber-500 bg-amber-50 text-amber-950'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <p className="text-xs font-bold flex items-center gap-1">
+                      <PartyPopper className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Evento &amp; Rateio</span>
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Churrasco, viagem ou festa com Pix
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {groupMode === 'event' && (
+                <div>
+                  <label htmlFor="group-event-date" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Data do evento (opcional)
+                  </label>
+                  <input
+                    id="group-event-date"
+                    name="eventDate"
+                    type="date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="group-create-budget" className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Orçamento mensal do grupo (R$) — opcional
                 </label>
                 <input
+                  id="group-create-budget"
+                  name="groupBudget"
                   type="text"
                   inputMode="decimal"
                   value={budgetRaw}

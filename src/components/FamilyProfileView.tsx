@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Camera,
   Check,
@@ -11,9 +11,12 @@ import {
   Loader2,
   Lock,
   LogOut,
+  MessageCircle,
   Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
+  Scale,
   Share2,
   Shield,
   ShieldCheck,
@@ -30,6 +33,8 @@ import {
   parseCurrencyInput,
 } from '../lib/format';
 import { compressAvatarImage } from '../lib/imageCompress';
+import { formatBrPhoneDisplay, formatBrPhoneInput, isValidBrPhone, normalizeBrPhoneE164 } from '../lib/phone';
+import { isValidPixKey, normalizePixKey, PIX_KEY_TYPE_LABELS } from '../lib/pixBrCode';
 import {
   getGroupPlanTierLabel,
   GROUP_ANNUAL_DISCOUNT_PERCENT,
@@ -38,18 +43,22 @@ import {
   PRO_YEARLY_PRICE,
 } from '../lib/plans';
 import { getDemoUsers } from '../services/demoService';
-import type { BillingPlanKey } from '../types/database';
+import type { BillingPlanKey, PixKeyType } from '../types/database';
 import { AuditHistorySection } from './AuditHistorySection';
 import { Avatar } from './Avatar';
 import { CategoryManagerPanel } from './CategoryManagerPanel';
+import { GroupSplitPanel } from './GroupSplitPanel';
 import { PrivacyTermsModal, type LegalModalTab } from './PrivacyTermsModal';
+import { WhatsAppAssistantCard } from './WhatsAppAssistantCard';
 
 interface FamilyProfileViewProps {
+  initialSubTab?: 'split' | 'group' | 'profile' | 'whatsapp' | 'lgpd';
   onOpenGroupAction: (mode?: 'personal' | 'create' | 'join') => void;
   onOpenSubscription: (plan?: BillingPlanKey, groupId?: string | null) => void;
 }
 
 export function FamilyProfileView({
+  initialSubTab,
   onOpenGroupAction,
   onOpenSubscription,
 }: FamilyProfileViewProps) {
@@ -76,6 +85,7 @@ export function FamilyProfileView({
     updateProfile,
     completePasswordChange,
     updateGroupBudget,
+    updateGroupMode,
     regenerateInviteCode,
     toggleMemberBalanceVisibility,
     removeGroupMember,
@@ -87,7 +97,31 @@ export function FamilyProfileView({
     showToast,
   } = useApp();
 
+  const isGroup = isSharedGroup;
+  const isExtraPrivateAccount = workspace.type === 'group' && !isSharedGroup;
+
+  const [subTab, setSubTab] = useState<'split' | 'group' | 'profile' | 'whatsapp' | 'lgpd'>(() => {
+    if (initialSubTab) return initialSubTab;
+    return isGroup ? 'split' : 'profile';
+  });
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+      return;
+    }
+    setSubTab((prev) => {
+      if (isGroup && (prev === 'whatsapp' || prev === 'lgpd')) return 'split';
+      if (!isGroup && (prev === 'split' || prev === 'group')) return 'profile';
+      return prev;
+    });
+  }, [initialSubTab, isGroup]);
+
   const [fullNameInput, setFullNameInput] = useState(profile?.full_name ?? '');
+  const [phoneInput, setPhoneInput] = useState(() => formatBrPhoneInput(profile?.phone ?? ''));
+  const [pixKeyType, setPixKeyType] = useState<PixKeyType>(profile?.pix_key_type ?? 'cpf');
+  const [pixKeyInput, setPixKeyInput] = useState(profile?.pix_key ?? '');
+  const [pixCityInput, setPixCityInput] = useState(profile?.pix_city ?? '');
   const [personalBudgetInput, setPersonalBudgetInput] = useState(
     profile?.monthly_budget_limit ? String(profile.monthly_budget_limit).replace('.', ',') : ''
   );
@@ -112,8 +146,6 @@ export function FamilyProfileView({
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const demoUsers = mode === 'demo' ? getDemoUsers() : [];
-  const isGroup = isSharedGroup;
-  const isExtraPrivateAccount = workspace.type === 'group' && !isSharedGroup;
 
   async function handleCopy(text: string, label: string) {
     try {
@@ -128,11 +160,27 @@ export function FamilyProfileView({
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
+    const cleanPhone = phoneInput.trim() ? normalizeBrPhoneE164(phoneInput) : '';
+    if (phoneInput.trim() && !isValidBrPhone(phoneInput)) {
+      showToast('Informe um telefone/WhatsApp brasileiro válido com DDD (ex.: (31) 99557-4906).', 'error');
+      return;
+    }
+
+    const rawPix = pixKeyInput.trim();
+    if (rawPix && !isValidPixKey(pixKeyType, rawPix)) {
+      showToast(`Chave Pix (${PIX_KEY_TYPE_LABELS[pixKeyType]}) inválida. Verifique e tente novamente.`, 'error');
+      return;
+    }
+
     setSavingProfile(true);
     try {
       await updateProfile({
         full_name: fullNameInput.trim() || profile?.full_name || 'Usuário',
         monthly_budget_limit: parseCurrencyInput(personalBudgetInput),
+        phone: cleanPhone || null,
+        pix_key_type: rawPix ? pixKeyType : null,
+        pix_key: rawPix ? normalizePixKey(pixKeyType, rawPix) : null,
+        pix_city: pixCityInput.trim() || null,
       });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar perfil.', 'error');
@@ -237,9 +285,83 @@ export function FamilyProfileView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
+      {/* Sub-navegação limpa em abas */}
+      <div className="grid grid-cols-3 bg-slate-200/70 p-0.5 rounded-xl text-[11px] font-bold">
+        {isGroup ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setSubTab('split')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'split' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <Scale className="w-3 h-3 text-emerald-600" />
+              <span className="truncate">Rateio &amp; Pix</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('group')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'group' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <Users className="w-3 h-3 text-sky-600" />
+              <span className="truncate">Grupo ({members.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('profile')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'profile' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <MessageCircle className="w-3 h-3 text-emerald-600" />
+              <span className="truncate">Meu Perfil</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setSubTab('profile')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'profile' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <QrCode className="w-3 h-3 text-emerald-600" />
+              <span className="truncate">Perfil &amp; Pix</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('whatsapp')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'whatsapp' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <MessageCircle className="w-3 h-3 text-emerald-600" />
+              <span className="truncate">WhatsApp IA</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('lgpd')}
+              className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+                subTab === 'lgpd' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3 text-sky-600" />
+              <span className="truncate">Contas &amp; LGPD</span>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* ABA RATEIO & PIX (Somente Grupos) */}
+      {isGroup && subTab === 'split' && <GroupSplitPanel />}
+
       {/* EXTRA PRIVATE ACCOUNT MANAGEMENT SECTION */}
-      {isExtraPrivateAccount && workspace.type === 'group' && (
+      {isExtraPrivateAccount && workspace.type === 'group' && (subTab === 'profile' || subTab === 'lgpd') && (
         <section className="space-y-3">
           <div className="rounded-3xl bg-gradient-to-br from-emerald-900 to-slate-900 text-white p-5 shadow-lg space-y-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
@@ -280,8 +402,8 @@ export function FamilyProfileView({
         </section>
       )}
 
-      {/* GROUP MANAGEMENT SECTION (when active workspace is a shared group) */}
-      {isGroup && workspace.type === 'group' && (
+      {/* GROUP MANAGEMENT SECTION (when active workspace is a shared group & tab is 'group') */}
+      {isGroup && workspace.type === 'group' && subTab === 'group' && (
         <section className="space-y-4">
           {/* Invite Card */}
           <div className="rounded-3xl bg-gradient-to-br from-sky-900 to-slate-900 text-white p-5 shadow-lg space-y-4">
@@ -369,33 +491,66 @@ export function FamilyProfileView({
             </div>
           </div>
 
-          {/* Group Budget (Admin editable) */}
+          {/* Group Budget & Mode (Admin editable) */}
           <div className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Orçamento Mensal do Grupo</h3>
+              <h3 className="text-sm font-bold text-slate-900">Orçamento &amp; Modo do Grupo</h3>
               <span className="text-xs font-bold text-emerald-700 tabular-nums">
                 {formatCurrency(workspace.group.monthly_budget_limit)}
               </span>
             </div>
 
             {isGroupAdmin ? (
-              <form onSubmit={handleSaveGroupBudget} className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={groupBudgetInput}
-                  onChange={(e) => setGroupBudgetInput(e.target.value)}
-                  placeholder="Ex.: 6500,00"
-                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <button
-                  type="submit"
-                  disabled={savingBudget}
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                >
-                  {savingBudget ? 'Salvando...' : 'Atualizar'}
-                </button>
-              </form>
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => void updateGroupMode(workspace.group.id, 'continuous', null)}
+                    className={`py-1.5 rounded-lg transition-all ${
+                      (workspace.group.group_mode ?? 'continuous') === 'continuous'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Casa / Contínuo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateGroupMode(
+                        workspace.group.id,
+                        'event',
+                        workspace.group.event_date ?? null
+                      )
+                    }
+                    className={`py-1.5 rounded-lg transition-all ${
+                      workspace.group.group_mode === 'event'
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Evento &amp; Rateio
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveGroupBudget} className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={groupBudgetInput}
+                    onChange={(e) => setGroupBudgetInput(e.target.value)}
+                    placeholder="Ex.: 6500,00"
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingBudget}
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                  >
+                    {savingBudget ? 'Salvando...' : 'Atualizar'}
+                  </button>
+                </form>
+              </div>
             ) : (
               <p className="text-xs text-slate-500">
                 Definido pelo administrador do grupo para orientar o Semáforo de Realidade.
@@ -435,17 +590,28 @@ export function FamilyProfileView({
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <p className="text-xs font-bold text-slate-900 truncate">
                             {member.profile.full_name} {isSelf ? '(Você)' : ''}
                           </p>
                           {isMemberAdmin && (
                             <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                           )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                              member.profile.pix_key
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {member.profile.pix_key ? 'Pix ✓' : 'Sem Pix'}
+                          </span>
                         </div>
                         <p className="text-[11px] text-slate-500 truncate">
                           {isMemberAdmin ? 'Patriarca / Admin' : 'Membro'} •{' '}
-                          {isMemberAdmin || member.can_view_group_balance
+                          {member.profile.phone
+                            ? formatBrPhoneDisplay(member.profile.phone)
+                            : isMemberAdmin || member.can_view_group_balance
                             ? 'Vê saldo total'
                             : 'Saldo oculto'}
                         </p>
@@ -517,10 +683,13 @@ export function FamilyProfileView({
       )}
 
       {/* CATEGORIES MANAGEMENT (per user or per group) */}
-      <CategoryManagerPanel />
+      {((isGroup && subTab === 'group') || (!isGroup && subTab === 'lgpd')) && (
+        <CategoryManagerPanel />
+      )}
 
       {/* MY ACCOUNTS & GROUPS QUICK LIST */}
-      <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-4">
+      {((isGroup && subTab === 'group') || (!isGroup && subTab === 'lgpd')) && (
+        <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">Minhas Contas Individuais</h3>
           <button
@@ -635,8 +804,15 @@ export function FamilyProfileView({
           Ir para tela de escolha de conta / grupo
         </button>
       </section>
+      )}
+
+      {/* WHATSAPP ASSISTANT (Personal: aba whatsapp | Grupo: aba profile) */}
+      {((!isGroup && subTab === 'whatsapp') || (isGroup && subTab === 'profile')) && (
+        <WhatsAppAssistantCard />
+      )}
 
       {/* PERSONAL PROFILE */}
+      {subTab === 'profile' && (
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
         <input
           ref={avatarInputRef}
@@ -705,8 +881,12 @@ export function FamilyProfileView({
 
         <form onSubmit={handleSaveProfile} className="space-y-3 pt-1">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Nome completo</label>
+            <label htmlFor="profile-fullname" className="block text-xs font-semibold text-slate-700 mb-1">
+              Nome completo
+            </label>
             <input
+              id="profile-fullname"
+              name="fullName"
               type="text"
               value={fullNameInput}
               onChange={(e) => setFullNameInput(e.target.value)}
@@ -714,10 +894,73 @@ export function FamilyProfileView({
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label htmlFor="profile-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+              WhatsApp / Telefone com DDD
+            </label>
+            <input
+              id="profile-phone"
+              name="phone"
+              type="tel"
+              inputMode="tel"
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(formatBrPhoneInput(e.target.value))}
+              placeholder="(31) 99557-4906"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+            <p className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+              <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Minha Chave Pix (para receber rateios de grupo)</span>
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                aria-label="Tipo da Chave Pix"
+                value={pixKeyType}
+                onChange={(e) => setPixKeyType(e.target.value as PixKeyType)}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+              >
+                {(Object.keys(PIX_KEY_TYPE_LABELS) as PixKeyType[]).map((k) => (
+                  <option key={k} value={k}>
+                    {PIX_KEY_TYPE_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label="Chave Pix"
+                type="text"
+                value={pixKeyInput}
+                onChange={(e) => setPixKeyInput(e.target.value)}
+                placeholder={
+                  pixKeyType === 'cpf'
+                    ? '000.000.000-00'
+                    : pixKeyType === 'phone'
+                    ? '(31) 99557-4906'
+                    : pixKeyType === 'email'
+                    ? 'voce@email.com'
+                    : 'Cole sua chave Pix'
+                }
+                className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <input
+              aria-label="Cidade do recebedor Pix (opcional)"
+              type="text"
+              value={pixCityInput}
+              onChange={(e) => setPixCityInput(e.target.value)}
+              placeholder="Cidade (opcional, ex.: Belo Horizonte)"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="profile-budget" className="block text-xs font-semibold text-slate-700 mb-1">
               Teto de orçamento individual (R$)
             </label>
             <input
+              id="profile-budget"
+              name="monthlyBudgetLimit"
               type="text"
               inputMode="decimal"
               value={personalBudgetInput}
@@ -731,12 +974,14 @@ export function FamilyProfileView({
             disabled={savingProfile}
             className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
           >
-            {savingProfile ? 'Salvando...' : 'Salvar Perfil'}
+            {savingProfile ? 'Salvando...' : 'Salvar Perfil & Pix'}
           </button>
         </form>
       </section>
+      )}
 
       {/* CHANGE PASSWORD */}
+      {subTab === 'profile' && (
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-emerald-600" />
@@ -744,14 +989,20 @@ export function FamilyProfileView({
         </div>
         <form onSubmit={handleChangePassword} className="space-y-2.5">
           <input
+            id="profile-new-password"
+            name="newPassword"
             type="password"
+            autoComplete="new-password"
             value={newPasswordInput}
             onChange={(e) => setNewPasswordInput(e.target.value)}
             placeholder="Nova senha (mín. 6 caracteres)"
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
           <input
+            id="profile-confirm-password"
+            name="confirmPassword"
             type="password"
+            autoComplete="new-password"
             value={confirmPasswordInput}
             onChange={(e) => setConfirmPasswordInput(e.target.value)}
             placeholder="Confirmar nova senha"
@@ -766,8 +1017,10 @@ export function FamilyProfileView({
           </button>
         </form>
       </section>
+      )}
 
       {/* MY SUBSCRIPTION PLAN CARD (Identical options for Free & Paid) */}
+      {(subTab === 'profile' || subTab === 'lgpd') && (
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -829,6 +1082,7 @@ export function FamilyProfileView({
           </button>
         </div>
       </section>
+      )}
 
       {/* SUPER ADMIN DEDICATED PAGE SHORTCUT */}
       {isSuperAdmin && (
@@ -859,9 +1113,12 @@ export function FamilyProfileView({
       )}
 
       {/* AUDIT HISTORY */}
-      <AuditHistorySection />
+      {((!isGroup && subTab === 'lgpd') || (isGroup && subTab === 'group')) && (
+        <AuditHistorySection />
+      )}
 
       {/* PRIVACY & LGPD RIGHTS */}
+      {((!isGroup && subTab === 'lgpd') || (isGroup && subTab === 'profile')) && (
       <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -965,6 +1222,7 @@ export function FamilyProfileView({
           </div>
         )}
       </section>
+      )}
 
       <PrivacyTermsModal
         open={legalModalTab !== null}

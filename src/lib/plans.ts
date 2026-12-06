@@ -12,8 +12,10 @@ export const FREE_MAX_GROUPS = 1;
 export const FREE_GROUP_MAX_MEMBERS = 2;
 export const GROUP_ANNUAL_DISCOUNT_PERCENT = 30;
 
+export const EVENT_PASS_DURATION_DAYS = 30;
+
 export interface GroupPackageSpec {
-  tier: Exclude<GroupPlanTier, 'free'>;
+  tier: Exclude<GroupPlanTier, 'free' | 'event_15' | 'event_50'>;
   title: string;
   shortTitle: string;
   maxMembers: number;
@@ -27,8 +29,42 @@ export interface GroupPackageSpec {
   description: string;
 }
 
+export interface EventPassSpec {
+  key: 'event_15_once' | 'event_50_once';
+  tier: 'event_15' | 'event_50';
+  title: string;
+  shortTitle: string;
+  maxMembers: number;
+  price: number;
+  durationDays: number;
+  description: string;
+}
+
+export const EVENT_PASS_PACKAGES: EventPassSpec[] = [
+  {
+    key: 'event_15_once',
+    tier: 'event_15',
+    title: 'Passe Festa / Viagem (30 dias)',
+    shortTitle: 'Evento 15p',
+    maxMembers: 15,
+    price: 14.9,
+    durationDays: EVENT_PASS_DURATION_DAYS,
+    description: 'Pagamento único para até 15 pessoas: rateio, Pix e Notinha IA por 30 dias sem assinatura.',
+  },
+  {
+    key: 'event_50_once',
+    tier: 'event_50',
+    title: 'Passe Evento Grande (30 dias)',
+    shortTitle: 'Evento 50p',
+    maxMembers: 50,
+    price: 24.9,
+    durationDays: EVENT_PASS_DURATION_DAYS,
+    description: 'Pagamento único para até 50 pessoas (formatura, churrasco, retiro) por 30 dias.',
+  },
+];
+
 function buildGroupPackage(spec: {
-  tier: Exclude<GroupPlanTier, 'free'>;
+  tier: Exclude<GroupPlanTier, 'free' | 'event_15' | 'event_50'>;
   title: string;
   shortTitle: string;
   maxMembers: number;
@@ -97,6 +133,8 @@ export const GROUP_PACKAGES: GroupPackageSpec[] = [
 export interface BillingPlanOption {
   key: BillingPlanKey;
   scope: 'personal' | 'group';
+  isOneTime?: boolean;
+  durationDays?: number;
   title: string;
   badge?: string;
   price: number;
@@ -160,6 +198,32 @@ export const BILLING_PLANS: Record<BillingPlanKey, BillingPlanOption> = {
   group_15_yearly: groupPlanOption(GROUP_PACKAGES[2], 'yearly'),
   group_50_monthly: groupPlanOption(GROUP_PACKAGES[3], 'monthly'),
   group_50_yearly: groupPlanOption(GROUP_PACKAGES[3], 'yearly'),
+  event_15_once: {
+    key: 'event_15_once',
+    scope: 'group',
+    isOneTime: true,
+    durationDays: EVENT_PASS_DURATION_DAYS,
+    title: EVENT_PASS_PACKAGES[0].title,
+    badge: 'AVULSO 30d',
+    price: EVENT_PASS_PACKAGES[0].price,
+    periodLabel: '/30 dias',
+    monthlyEquivalent: EVENT_PASS_PACKAGES[0].price,
+    maxMembers: EVENT_PASS_PACKAGES[0].maxMembers,
+    description: EVENT_PASS_PACKAGES[0].description,
+  },
+  event_50_once: {
+    key: 'event_50_once',
+    scope: 'group',
+    isOneTime: true,
+    durationDays: EVENT_PASS_DURATION_DAYS,
+    title: EVENT_PASS_PACKAGES[1].title,
+    badge: 'AVULSO 30d',
+    price: EVENT_PASS_PACKAGES[1].price,
+    periodLabel: '/30 dias',
+    monthlyEquivalent: EVENT_PASS_PACKAGES[1].price,
+    maxMembers: EVENT_PASS_PACKAGES[1].maxMembers,
+    description: EVENT_PASS_PACKAGES[1].description,
+  },
 };
 
 export function isBillingPlanKey(value: string | null | undefined): value is BillingPlanKey {
@@ -168,6 +232,10 @@ export function isBillingPlanKey(value: string | null | undefined): value is Bil
 
 export function isGroupBillingPlan(key: BillingPlanKey): boolean {
   return BILLING_PLANS[key]?.scope === 'group';
+}
+
+export function isOneTimeBillingPlan(key: BillingPlanKey): boolean {
+  return Boolean(BILLING_PLANS[key]?.isOneTime);
 }
 
 export function getGroupPlanTierLabel(tier: GroupPlanTier | undefined): string {
@@ -180,12 +248,18 @@ export function getGroupPlanTierLabel(tier: GroupPlanTier | undefined): string {
       return 'Pacote Amigos 15';
     case 'group_50':
       return 'Pacote Amigos 50';
+    case 'event_15':
+      return 'Passe Festa/Viagem (15p)';
+    case 'event_50':
+      return 'Passe Evento Grande (50p)';
     default:
       return 'Grupo Grátis (até 2p)';
   }
 }
 
 export function getGroupTierDefaultMaxMembers(tier: GroupPlanTier | undefined): number {
+  const evt = EVENT_PASS_PACKAGES.find((p) => p.tier === tier);
+  if (evt) return evt.maxMembers;
   const pkg = GROUP_PACKAGES.find((p) => p.tier === tier);
   return pkg ? pkg.maxMembers : FREE_GROUP_MAX_MEMBERS;
 }

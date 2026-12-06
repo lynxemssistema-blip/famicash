@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Crown, Eye, EyeOff, Lock, LogOut, Sparkles, TrendingUp, Users } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Crown, Lock, LogOut, Sparkles, TrendingUp, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatMonthYear } from '../lib/format';
 import { Avatar } from './Avatar';
@@ -19,8 +19,6 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
     isSuperAdmin,
     activeTab,
     setActiveTab,
-    hideValues,
-    toggleHideValues,
     signOut,
   } = useApp();
 
@@ -45,7 +43,7 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-0.5">
-                <span className="text-xs font-bold text-slate-900 truncate max-w-[120px]">
+                <span className="text-xs font-bold text-slate-900 truncate max-w-[170px]">
                   {workspace.type === 'personal'
                     ? 'Minha Conta'
                     : isSharedGroup
@@ -64,21 +62,8 @@ export function Header({ onOpenSwitcher }: HeaderProps) {
             </div>
           </button>
 
-          {/* Privacy Eye, Investments, Super Admin, Demo badge or user avatar + Logoff */}
+          {/* Investments, Super Admin, Demo badge or user avatar + Logoff */}
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={toggleHideValues}
-              title={hideValues ? 'Mostrar saldos e valores' : 'Ocultar saldos e valores'}
-              aria-label={hideValues ? 'Mostrar saldos e valores' : 'Ocultar saldos e valores'}
-              className={`p-1.5 rounded-lg transition-colors ${
-                hideValues
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-              }`}
-            >
-              {hideValues ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
             <button
               type="button"
               onClick={() => setActiveTab(activeTab === 'investments' ? 'home' : 'investments')}

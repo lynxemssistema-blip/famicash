@@ -118,6 +118,34 @@ try {
             }
         }
 
+        // Também verificar cobranças avulsas do grupo (Passe de Evento 30 dias) quando ainda não pago
+        $latestSt = strtoupper((string) ($latestPayment['status'] ?? ''));
+        if (!in_array($latestSt, ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'], true)) {
+            $localPayRes = supabaseAdminRequest(
+                $config,
+                'GET',
+                '/rest/v1/asaas_payments?group_id=eq.' . rawurlencode($groupId)
+                    . '&select=asaas_payment_id&order=created_at.desc&limit=3'
+            );
+            if (is_array($localPayRes['body'])) {
+                foreach ($localPayRes['body'] as $lp) {
+                    $pid = trim((string) ($lp['asaas_payment_id'] ?? ''));
+                    if ($pid === '') continue;
+                    $pCheck = asaasRequest($config, 'GET', '/payments/' . rawurlencode($pid));
+                    if ($pCheck['status'] === 200 && is_array($pCheck['body'])) {
+                        syncPaymentToFamiCash($config, $pCheck['body'], 'PAYMENT_STATUS_CHECK');
+                        $candSt = strtoupper((string) ($pCheck['body']['status'] ?? ''));
+                        if ($latestPayment === null || in_array($candSt, ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'], true)) {
+                            $latestPayment = $pCheck['body'];
+                        }
+                        if (in_array($candSt, ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'], true)) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         $freshGrpRes = supabaseAdminRequest(
             $config,
             'GET',

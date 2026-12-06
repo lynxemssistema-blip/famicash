@@ -6,8 +6,18 @@ export type StatementFileFormat = 'ofx' | 'csv' | 'pdf';
 export type ScheduledItemKind = 'financing' | 'debt_installment' | 'recurring' | 'scheduled';
 export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
 export type PlanTier = 'free' | 'pro';
-export type GroupPlanTier = 'free' | 'group_2' | 'group_5' | 'group_15' | 'group_50';
+export type GroupPlanTier = 'free' | 'group_2' | 'group_5' | 'group_15' | 'group_50' | 'event_15' | 'event_50';
 export type PlanStatus = 'active' | 'pending' | 'past_due' | 'canceled';
+export type GroupMode = 'continuous' | 'event';
+export type PixKeyType = 'cpf' | 'cnpj' | 'email' | 'phone' | 'random';
+export type SplitMode = 'none' | 'equal' | 'exact' | 'percent' | 'shares';
+export type TransactionSource =
+  | 'app'
+  | 'receipt_ai'
+  | 'statement'
+  | 'whatsapp_text'
+  | 'whatsapp_audio'
+  | 'whatsapp_photo';
 export type BillingPlanKey =
   | 'pro_monthly'
   | 'pro_yearly'
@@ -18,7 +28,9 @@ export type BillingPlanKey =
   | 'group_15_monthly'
   | 'group_15_yearly'
   | 'group_50_monthly'
-  | 'group_50_yearly';
+  | 'group_50_yearly'
+  | 'event_15_once'
+  | 'event_50_once';
 export type SpaceKind = 'group' | 'personal';
 export type InvestmentProductId =
   | 'poupanca'
@@ -33,6 +45,10 @@ export interface Profile {
   id: string;
   full_name: string;
   email: string;
+  phone?: string | null;
+  pix_key_type?: PixKeyType | null;
+  pix_key?: string | null;
+  pix_city?: string | null;
   avatar_url: string | null;
   monthly_budget_limit: number;
   is_super_admin?: boolean;
@@ -69,6 +85,9 @@ export interface FamilyGroup {
   owner_id: string;
   monthly_budget_limit: number;
   space_kind?: SpaceKind;
+  group_mode?: GroupMode;
+  event_date?: string | null;
+  public_split_token?: string | null;
   hidden_category_ids?: string[];
   plan_tier?: GroupPlanTier;
   plan_status?: PlanStatus;
@@ -227,12 +246,63 @@ export interface Transaction {
   scheduled_item_id?: string | null;
   bank_name?: string | null;
   external_id?: string | null;
+  paid_by_user_id?: string | null;
+  split_mode?: SplitMode;
+  is_settlement?: boolean;
+  source?: TransactionSource;
+  source_transcript?: string | null;
   created_at: string;
+}
+
+export interface TransactionSplit {
+  id: string;
+  transaction_id: string;
+  group_id: string;
+  user_id: string;
+  share_amount: number;
+  share_weight?: number | null;
+  share_percent?: number | null;
+  created_at: string;
+}
+
+export interface TransactionSplitInput {
+  user_id: string;
+  share_amount: number;
+  share_weight?: number | null;
+  share_percent?: number | null;
+}
+
+export interface GroupSettlement {
+  id: string;
+  group_id: string;
+  from_user_id: string;
+  to_user_id: string;
+  amount: number;
+  status: 'pending' | 'paid';
+  pix_payload?: string | null;
+  notes?: string;
+  paid_at?: string | null;
+  confirmed_by_user_id?: string | null;
+  mirrored_tx_id?: string | null;
+  created_at: string;
+}
+
+export interface GroupSettlementInput {
+  group_id: string;
+  from_user_id: string;
+  to_user_id: string;
+  amount: number;
+  status?: 'pending' | 'paid';
+  pix_payload?: string | null;
+  notes?: string;
+  mirror_to_ledger?: boolean;
 }
 
 export interface TransactionWithRelations extends Transaction {
   author?: Profile | null;
+  payer?: Profile | null;
   category?: Category | null;
+  splits?: TransactionSplit[];
 }
 
 export interface Goal {
@@ -282,6 +352,12 @@ export interface TransactionInput {
   scheduled_item_id?: string | null;
   bank_name?: string | null;
   external_id?: string | null;
+  paid_by_user_id?: string | null;
+  split_mode?: SplitMode;
+  is_settlement?: boolean;
+  source?: TransactionSource;
+  source_transcript?: string | null;
+  splits?: TransactionSplitInput[];
 }
 
 export interface GoalInput {
@@ -331,4 +407,31 @@ export interface InvestmentSimulationInput {
 export interface MonthPeriod {
   year: number;
   month: number; // 1..12
+}
+
+export interface WhatsAppLinkStatus {
+  linked: boolean;
+  verified: boolean;
+  enabled: boolean;
+  phone_e164: string;
+  bot_phone: string;
+  bot_instance: string;
+  default_space_type: 'personal' | 'group';
+  default_group_id: string | null;
+  alert_due_bills: boolean;
+  alert_thermometer: boolean;
+  alert_group_splits: boolean;
+  alert_weekly_summary: boolean;
+  verified_at: string | null;
+  pending_code_expires_at: string | null;
+  monthly_ai_count: number;
+  recent_logs: Array<{
+    id: string;
+    direction: 'inbound' | 'outbound';
+    media_type: string;
+    intent: string;
+    transcript: string | null;
+    reply_preview: string | null;
+    created_at: string;
+  }>;
 }

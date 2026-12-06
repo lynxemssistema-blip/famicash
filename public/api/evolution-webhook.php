@@ -2,10 +2,12 @@
 declare(strict_types=1);
 
 /**
- * FamiCash — Webhook silencioso da Evolution API (apenas Opt-Out LGPD "PARAR")
- * NUNCA envia respostas automáticas pelo WhatsApp.
+ * FamiCash — Webhook Oficial Evolution API
+ * 1. Opt-out LGPD silencioso ("PARAR" / "SAIR") para campanhas
+ * 2. Assistente FamiCash (áudio, texto, foto e comandos) SOMENTE para usuários vinculados/OTP válido
+ *    NUNCA envia respostas automáticas para contatos desconhecidos/não vinculados.
  */
-require_once __DIR__ . '/evolution-common.php';
+require_once __DIR__ . '/whatsapp-ai-common.php';
 sendCorsHeaders('GET, POST, OPTIONS', true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS' || $_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -76,50 +78,53 @@ try {
 
     $normalized = preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(trim($rawText))) ?? '';
 
-    // Somente registra opt-out quando o cliente responder explicitamente "Parar" (ou "Sair")
-    if ($normalized !== 'parar' && $normalized !== 'sair') {
-        http_response_code(200);
-        echo json_encode(['ok' => true, 'action' => 'ignored', 'replied' => false]);
-        exit;
-    }
+    // 1. Opt-out LGPD silencioso para campanhas
+    if ($normalized === 'parar' || $normalized === 'sair') {
+        $phone = normalizeWhatsappPhone($remoteJid);
+        if ($phone !== '') {
+            $phoneVariants = buildBrPhoneVariants($phone);
+            $phoneFilter = '(' . implode(',', $phoneVariants) . ')';
 
-    $phone = normalizeWhatsappPhone($remoteJid);
-    if ($phone === '') {
-        http_response_code(200);
-        echo json_encode(['ok' => true, 'action' => 'ignored', 'replied' => false]);
-        exit;
-    }
-
-    // Cobrir variantes brasileiras com 12 ou 13 dígitos (com e sem o 9 adicional)
-    $phoneVariants = [$phone];
-    if (str_starts_with($phone, '55')) {
-        if (strlen($phone) === 12) {
-            $phoneVariants[] = substr($phone, 0, 4) . '9' . substr($phone, 4);
-        } elseif (strlen($phone) === 13 && $phone[4] === '9') {
-            $phoneVariants[] = substr($phone, 0, 4) . substr($phone, 5);
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/wa_contacts?phone=in.' . rawurlencode($phoneFilter),
+                ['opted_out' => true]
+            );
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/wa_dispatches?phone=in.' . rawurlencode($phoneFilter) . '&status=in.(queued,sending)',
+                ['status' => 'canceled']
+            );
+            // Se também for usuário vinculado do Assistente, desabilitar alertas proativos silenciosamente
+            supabaseAdminRequest(
+                $config,
+                'PATCH',
+                '/rest/v1/whatsapp_links?phone_e164=in.' . rawurlencode($phoneFilter),
+                [
+                    'alert_due_bills' => false,
+                    'alert_thermometer' => false,
+                    'alert_group_splits' => false,
+                    'alert_weekly_summary' => false,
+                    'updated_at' => gmdate('Y-m-d\TH:i:s\Z'),
+                ]
+            );
         }
+
+        http_response_code(200);
+        echo json_encode([
+            'ok' => true,
+            'action' => 'opt_out_recorded',
+            'replied' => false,
+        ]);
+        exit;
     }
-    $phoneFilter = '(' . implode(',', array_unique($phoneVariants)) . ')';
 
-    supabaseAdminRequest(
-        $config,
-        'PATCH',
-        '/rest/v1/wa_contacts?phone=in.' . rawurlencode($phoneFilter),
-        ['opted_out' => true]
-    );
-    supabaseAdminRequest(
-        $config,
-        'PATCH',
-        '/rest/v1/wa_dispatches?phone=in.' . rawurlencode($phoneFilter) . '&status=in.(queued,sending)',
-        ['status' => 'canceled']
-    );
-
+    // 2. Assistente FamiCash (VINCULAR OTP ou usuário já verificado — silêncio absoluto caso não vinculado)
+    $assistantResult = executeWhatsAppAssistantMessage($config, $payload);
     http_response_code(200);
-    echo json_encode([
-        'ok' => true,
-        'action' => 'opt_out_recorded',
-        'replied' => false,
-    ]);
+    echo json_encode($assistantResult);
 } catch (Throwable $e) {
     error_log('FamiCash evolution-webhook error: ' . $e->getMessage());
     http_response_code(200);

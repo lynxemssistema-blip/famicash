@@ -15,6 +15,7 @@ import { Header } from './components/Header';
 import { InvestmentsView } from './components/InvestmentsView';
 import { LedgerView } from './components/LedgerView';
 import { PlanningHubView } from './components/PlanningHubView';
+import { PublicSplitView } from './components/PublicSplitView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
 import { ScheduledItemFormModal } from './components/ScheduledItemFormModal';
@@ -51,10 +52,18 @@ function AppShell() {
     mustChangePassword,
     needsWorkspaceSelection,
     activeTab,
+    setActiveTab,
     isPro,
     isSuperAdmin,
     showToast,
   } = useApp();
+
+  const [publicSplitToken, setPublicSplitToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('rateio')?.trim();
+    return raw || null;
+  });
+  const [familySubTab, setFamilySubTab] = useState<'split' | 'group' | 'profile' | 'whatsapp' | 'lgpd' | undefined>(undefined);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
@@ -197,6 +206,25 @@ function AppShell() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [mode, user, isSuperAdmin, mustChangePassword, showToast]);
+
+  if (publicSplitToken) {
+    return (
+      <>
+        <PublicSplitView
+          token={publicSplitToken}
+          onExitToApp={() => {
+            setPublicSplitToken(null);
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('rateio');
+              window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            }
+          }}
+        />
+        <Toast />
+      </>
+    );
+  }
 
   if (isInitializing) {
     return (
@@ -361,6 +389,14 @@ function AppShell() {
             onEditTransaction={openEditTx}
             onViewReceipt={setViewingReceiptTx}
             onContributeGoal={setContributeGoal}
+            onOpenGroupSplit={() => {
+              setFamilySubTab('split');
+              setActiveTab('family');
+            }}
+            onOpenWhatsAppSetup={() => {
+              setFamilySubTab('whatsapp');
+              setActiveTab('family');
+            }}
           />
         )}
         {activeTab === 'ledger' && (
@@ -386,6 +422,7 @@ function AppShell() {
         {activeTab === 'investments' && <InvestmentsView />}
         {activeTab === 'family' && (
           <FamilyProfileView
+            initialSubTab={familySubTab}
             onOpenGroupAction={(mode = 'create') => openSpaceAction(mode)}
             onOpenSubscription={(plan, groupId) => openSubscription(plan, null, groupId ?? null)}
           />

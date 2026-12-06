@@ -123,6 +123,15 @@ try {
         // Continua remoção do usuário no Auth
     }
 
+    // 3b. Limpar vínculos, logs e deduplicação do Assistente WhatsApp (LGPD)
+    try {
+        supabaseAdminRequest($config, 'DELETE', '/rest/v1/whatsapp_alert_dedup?user_id=eq.' . rawurlencode($userId));
+        supabaseAdminRequest($config, 'DELETE', '/rest/v1/whatsapp_assistant_logs?user_id=eq.' . rawurlencode($userId));
+        supabaseAdminRequest($config, 'DELETE', '/rest/v1/whatsapp_links?user_id=eq.' . rawurlencode($userId));
+    } catch (Throwable $ignore) {
+        // Segue exclusão principal
+    }
+
     // 4. Registrar evento anônimo mínimo de auditoria antes de remover auth.users
     supabaseAdminRequest($config, 'POST', '/rest/v1/audit_logs', [
         'user_id' => null,

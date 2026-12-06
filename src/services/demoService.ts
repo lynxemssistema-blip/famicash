@@ -2,6 +2,7 @@ import { buildTransactionFingerprint } from '../lib/bankStatement';
 import { filterTransactionsByMonth } from '../lib/finance';
 import { getCurrentMonthPeriod } from '../lib/format';
 import { buildLgpdExportPayload, LEGAL_TERMS_VERSION } from '../lib/lgpd';
+import { normalizeBrPhoneE164 } from '../lib/phone';
 import { FREE_GROUP_MAX_MEMBERS, getEffectiveGroupMaxMembers } from '../lib/plans';
 import type {
   AuditLog,
@@ -18,6 +19,9 @@ import type {
   GoalContributionWithProfile,
   GoalInput,
   GoalWithContributions,
+  GroupMode,
+  GroupSettlement,
+  GroupSettlementInput,
   InvestmentSimulation,
   InvestmentSimulationInput,
   MonthPeriod,
@@ -28,6 +32,8 @@ import type {
   SpaceKind,
   Transaction,
   TransactionInput,
+  TransactionSplit,
+  TransactionSplitInput,
   TransactionType,
   TransactionWithRelations,
   UserGroupMembership,
@@ -55,6 +61,8 @@ interface DemoStore {
   bankStatements: BankStatement[];
   scheduledItems: ScheduledItem[];
   investmentSimulations?: InvestmentSimulation[];
+  transactionSplits?: TransactionSplit[];
+  groupSettlements?: GroupSettlement[];
   auditLogs: AuditLog[];
 }
 
@@ -98,6 +106,10 @@ function createInitialSeed(): DemoStore {
       id: DEMO_USERS.lucas,
       full_name: 'Lucas Silva',
       email: 'lucas@familia.demo',
+      phone: '5531995574906',
+      pix_key_type: 'phone',
+      pix_key: '+5531995574906',
+      pix_city: 'Belo Horizonte',
       avatar_url: null,
       monthly_budget_limit: 3200,
       created_at: now,
@@ -106,6 +118,10 @@ function createInitialSeed(): DemoStore {
       id: DEMO_USERS.maria,
       full_name: 'Maria Silva',
       email: 'maria@familia.demo',
+      phone: '5531988881122',
+      pix_key_type: 'email',
+      pix_key: 'maria@familia.demo',
+      pix_city: 'Belo Horizonte',
       avatar_url: null,
       monthly_budget_limit: 2500,
       created_at: now,
@@ -114,6 +130,10 @@ function createInitialSeed(): DemoStore {
       id: DEMO_USERS.pedro,
       full_name: 'Pedro Silva',
       email: 'pedro@familia.demo',
+      phone: '5531977773344',
+      pix_key_type: null,
+      pix_key: null,
+      pix_city: null,
       avatar_url: null,
       monthly_budget_limit: 800,
       created_at: now,
@@ -128,6 +148,7 @@ function createInitialSeed(): DemoStore {
       owner_id: DEMO_USERS.lucas,
       monthly_budget_limit: 6500,
       space_kind: 'group',
+      group_mode: 'continuous',
       plan_tier: 'group_5',
       plan_status: 'active',
       max_members: 5,
@@ -270,6 +291,8 @@ function createInitialSeed(): DemoStore {
       amount: 842.6,
       description: 'Supermercado do mês',
       transaction_date: monthDate(8),
+      paid_by_user_id: DEMO_USERS.maria,
+      split_mode: 'equal',
       created_at: now,
     },
     {
@@ -281,6 +304,8 @@ function createInitialSeed(): DemoStore {
       amount: 465.2,
       description: 'Energia elétrica e internet fibra',
       transaction_date: monthDate(11),
+      paid_by_user_id: DEMO_USERS.maria,
+      split_mode: 'none',
       created_at: now,
     },
     {
@@ -303,6 +328,8 @@ function createInitialSeed(): DemoStore {
       amount: 1120,
       description: 'Plano de saúde familiar',
       transaction_date: monthDate(14),
+      paid_by_user_id: DEMO_USERS.lucas,
+      split_mode: 'equal',
       created_at: now,
     },
   ];
@@ -527,6 +554,14 @@ function createInitialSeed(): DemoStore {
     bankAccounts,
     bankStatements: [],
     scheduledItems,
+    transactionSplits: [
+      { id: 'sp-demo-1', transaction_id: 'tx-g-4', group_id: groupId, user_id: DEMO_USERS.lucas, share_amount: 421.3, share_percent: 50, share_weight: 1, created_at: now },
+      { id: 'sp-demo-2', transaction_id: 'tx-g-4', group_id: groupId, user_id: DEMO_USERS.maria, share_amount: 421.3, share_percent: 50, share_weight: 1, created_at: now },
+      { id: 'sp-demo-3', transaction_id: 'tx-g-7', group_id: groupId, user_id: DEMO_USERS.lucas, share_amount: 373.34, share_percent: 33.34, share_weight: 1, created_at: now },
+      { id: 'sp-demo-4', transaction_id: 'tx-g-7', group_id: groupId, user_id: DEMO_USERS.maria, share_amount: 373.33, share_percent: 33.33, share_weight: 1, created_at: now },
+      { id: 'sp-demo-5', transaction_id: 'tx-g-7', group_id: groupId, user_id: DEMO_USERS.pedro, share_amount: 373.33, share_percent: 33.33, share_weight: 1, created_at: now },
+    ],
+    groupSettlements: [],
     investmentSimulations: [
       {
         id: 'demo-sim-group-1',
@@ -682,9 +717,13 @@ export const demoService: DataService = {
     return user;
   },
 
-  async signUp(email: string, _password: string, fullName: string) {
+  async signUp(email: string, _password: string, fullName: string, phone: string) {
     const store = loadStore();
     const cleanEmail = email.trim().toLowerCase();
+    const normalizedPhone = normalizeBrPhoneE164(phone);
+    if (!normalizedPhone) {
+      throw new Error('Informe um número de telefone/WhatsApp válido com DDD.');
+    }
     const existing = store.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
     if (existing) {
       return { user: null, needsEmailConfirmation: false, alreadyRegistered: true };
@@ -694,6 +733,7 @@ export const demoService: DataService = {
       id: uuid(),
       full_name: fullName.trim() || cleanEmail.split('@')[0],
       email: cleanEmail,
+      phone: normalizedPhone,
       avatar_url: null,
       monthly_budget_limit: 0,
       privacy_accepted_at: now,
@@ -888,7 +928,9 @@ export const demoService: DataService = {
     userId: string,
     name: string,
     monthlyBudgetLimit: number,
-    spaceKind: SpaceKind = 'group'
+    spaceKind: SpaceKind = 'group',
+    groupMode: GroupMode = 'continuous',
+    eventDate: string | null = null
   ): Promise<UserGroupMembership> {
     const store = loadStore();
     const existingCodes = new Set(store.groups.map((g) => g.invite_code));
@@ -899,6 +941,8 @@ export const demoService: DataService = {
       owner_id: userId,
       monthly_budget_limit: monthlyBudgetLimit,
       space_kind: spaceKind,
+      group_mode: spaceKind === 'group' ? groupMode : 'continuous',
+      event_date: spaceKind === 'group' && groupMode === 'event' ? eventDate || null : null,
       plan_tier: 'free',
       plan_status: 'active',
       max_members: spaceKind === 'personal' ? 1 : FREE_GROUP_MAX_MEMBERS,
@@ -988,6 +1032,16 @@ export const demoService: DataService = {
     store.groups[idx].invite_code = newCode;
     saveStore(store);
     return newCode;
+  },
+
+  async rotatePublicSplitToken(groupId: string): Promise<string> {
+    const store = loadStore();
+    const idx = store.groups.findIndex((g) => g.id === groupId);
+    if (idx === -1) throw new Error('Grupo não encontrado.');
+    const token = uuid().replace(/-/g, '').slice(0, 24);
+    store.groups[idx].public_split_token = token;
+    saveStore(store);
+    return token;
   },
 
   async getGroupMembers(groupId: string): Promise<FamilyMemberWithProfile[]> {
@@ -1116,6 +1170,7 @@ export const demoService: DataService = {
         ...tx,
         author: store.profiles.find((p) => p.id === tx.user_id) ?? null,
         category: store.categories.find((c) => c.id === tx.category_id) ?? null,
+        splits: (store.transactionSplits ?? []).filter((s) => s.transaction_id === tx.id),
       }));
   },
 
@@ -1148,6 +1203,7 @@ export const demoService: DataService = {
         ...tx,
         author: store.profiles.find((p) => p.id === tx.user_id) ?? null,
         category: store.categories.find((c) => c.id === tx.category_id) ?? null,
+        splits: (store.transactionSplits ?? []).filter((s) => s.transaction_id === tx.id),
       }));
   },
 
@@ -1173,9 +1229,17 @@ export const demoService: DataService = {
       scheduled_item_id: input.scheduled_item_id ?? null,
       bank_name: input.bank_name ?? null,
       external_id: input.external_id ?? null,
+      paid_by_user_id: input.paid_by_user_id ?? (input.group_id ? userId : null),
+      split_mode: input.split_mode ?? 'none',
+      is_settlement: Boolean(input.is_settlement),
+      source: input.source ?? 'app',
+      source_transcript: input.source_transcript ?? null,
       created_at: new Date().toISOString(),
     };
     store.transactions.push(tx);
+    if (input.group_id && input.split_mode && input.split_mode !== 'none' && input.splits && input.splits.length > 0) {
+      await this.saveTransactionSplits(tx.id, input.group_id, input.splits);
+    }
     appendDemoAudit(store, {
       userId,
       groupId: tx.group_id,
@@ -1236,13 +1300,22 @@ export const demoService: DataService = {
     const store = loadStore();
     const idx = store.transactions.findIndex((t) => t.id === transactionId);
     if (idx === -1) throw new Error('Lançamento não encontrado.');
+    const { splits, ...rest } = updates;
     store.transactions[idx] = {
       ...store.transactions[idx],
-      ...updates,
-      ...(updates.description !== undefined ? { description: updates.description.trim() } : {}),
+      ...rest,
+      ...(rest.description !== undefined ? { description: rest.description.trim() } : {}),
     };
     saveStore(store);
-    return { ...store.transactions[idx] };
+    const updated = store.transactions[idx];
+    if (updated.group_id && (updates.split_mode === 'none' || splits !== undefined)) {
+      await this.saveTransactionSplits(
+        updated.id,
+        updated.group_id,
+        updates.split_mode === 'none' ? [] : splits ?? []
+      );
+    }
+    return { ...updated };
   },
 
   async markTransactionsReconciled(
@@ -1276,6 +1349,7 @@ export const demoService: DataService = {
   async deleteTransaction(transactionId: string): Promise<void> {
     const store = loadStore();
     store.transactions = store.transactions.filter((t) => t.id !== transactionId);
+    store.transactionSplits = (store.transactionSplits ?? []).filter((s) => s.transaction_id !== transactionId);
     saveStore(store);
   },
 
@@ -1612,6 +1686,103 @@ export const demoService: DataService = {
       (s) => s.id !== simulationId
     );
     saveStore(store);
+  },
+
+  async getGroupSplitData(groupId: string): Promise<{
+    splitTransactions: TransactionWithRelations[];
+    splits: TransactionSplit[];
+    settlements: GroupSettlement[];
+  }> {
+    const store = loadStore();
+    const splits = (store.transactionSplits ?? []).filter((s) => s.group_id === groupId).map((s) => ({ ...s }));
+    const settlements = (store.groupSettlements ?? [])
+      .filter((st) => st.group_id === groupId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((st) => ({ ...st }));
+
+    const splitsByTx = new Map<string, TransactionSplit[]>();
+    for (const sp of splits) {
+      const list = splitsByTx.get(sp.transaction_id) ?? [];
+      list.push(sp);
+      splitsByTx.set(sp.transaction_id, list);
+    }
+
+    const splitTransactions = store.transactions
+      .filter((tx) => tx.group_id === groupId && tx.type === 'expense' && !tx.is_settlement && tx.split_mode && tx.split_mode !== 'none')
+      .map((tx) => ({
+        ...tx,
+        author: store.profiles.find((p) => p.id === tx.user_id) ?? null,
+        category: store.categories.find((c) => c.id === tx.category_id) ?? null,
+        splits: splitsByTx.get(tx.id) ?? [],
+      }));
+
+    return { splitTransactions, splits, settlements };
+  },
+
+  async saveTransactionSplits(
+    transactionId: string,
+    groupId: string,
+    splits: TransactionSplitInput[]
+  ): Promise<TransactionSplit[]> {
+    const store = loadStore();
+    const now = new Date().toISOString();
+    store.transactionSplits = (store.transactionSplits ?? []).filter((s) => s.transaction_id !== transactionId);
+    const created: TransactionSplit[] = splits.map((s) => ({
+      id: uuid(),
+      transaction_id: transactionId,
+      group_id: groupId,
+      user_id: s.user_id,
+      share_amount: Number(s.share_amount),
+      share_weight: s.share_weight ?? null,
+      share_percent: s.share_percent ?? null,
+      created_at: now,
+    }));
+    store.transactionSplits.push(...created);
+    saveStore(store);
+    return created.map((s) => ({ ...s }));
+  },
+
+  async recordGroupSettlement(userId: string, input: GroupSettlementInput): Promise<GroupSettlement> {
+    const store = loadStore();
+    const now = new Date().toISOString();
+    let mirroredTxId: string | null = null;
+    if (input.mirror_to_ledger) {
+      const tx: Transaction = {
+        id: uuid(),
+        user_id: input.from_user_id,
+        group_id: input.group_id,
+        category_id: null,
+        type: 'expense',
+        amount: input.amount,
+        description: input.notes?.trim() || 'Acerto Pix de rateio no grupo',
+        transaction_date: now.slice(0, 10),
+        paid_by_user_id: input.from_user_id,
+        split_mode: 'none',
+        is_settlement: true,
+        source: 'app',
+        created_at: now,
+      };
+      store.transactions.push(tx);
+      mirroredTxId = tx.id;
+    }
+    const settlement: GroupSettlement = {
+      id: uuid(),
+      group_id: input.group_id,
+      from_user_id: input.from_user_id,
+      to_user_id: input.to_user_id,
+      amount: Number(input.amount),
+      status: input.status ?? 'paid',
+      pix_payload: input.pix_payload ?? null,
+      notes: (input.notes ?? '').trim(),
+      paid_at: (input.status ?? 'paid') === 'paid' ? now : null,
+      confirmed_by_user_id: userId,
+      mirrored_tx_id: mirroredTxId,
+      created_at: now,
+    };
+    if (!store.groupSettlements) store.groupSettlements = [];
+    store.groupSettlements.unshift(settlement);
+    saveStore(store);
+    return { ...settlement };
   },
 
   async exportUserPersonalData(userId: string) {

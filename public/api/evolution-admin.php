@@ -42,11 +42,15 @@ try {
 
         $aliases = is_array($settings['instance_aliases'] ?? null) ? $settings['instance_aliases'] : [];
         $aliases[$defaultInst] = $displayName;
+        $assistantInstance = trim((string) ($input['assistant_instance'] ?? ''));
+        $assistantPhone = normalizeWhatsappPhone((string) ($input['assistant_phone'] ?? ''));
 
         $patch = [
             'id' => 'default',
             'api_url' => $apiUrl,
             'default_instance' => $defaultInst,
+            'assistant_instance' => $assistantInstance !== '' ? $assistantInstance : null,
+            'assistant_phone' => $assistantPhone !== '' ? $assistantPhone : null,
             'instance_aliases' => $aliases,
             'min_delay_seconds' => $minDelay,
             'max_delay_seconds' => $maxDelay,
@@ -740,6 +744,20 @@ try {
 
     $cronToken = trim((string) ($config['EVOLUTION_CRON_TOKEN'] ?? ''));
 
+    $verifiedAssistantUsers = 0;
+    try {
+        $linksRes = supabaseAdminRequest(
+            $config,
+            'GET',
+            '/rest/v1/whatsapp_links?verified_at=not.is.null&select=user_id'
+        );
+        if (is_array($linksRes['body'])) {
+            $verifiedAssistantUsers = count($linksRes['body']);
+        }
+    } catch (Throwable $ignore) {
+        $verifiedAssistantUsers = 0;
+    }
+
     http_response_code(200);
     echo json_encode([
         'ok' => true,
@@ -748,13 +766,17 @@ try {
             'api_url' => (string) ($settings['api_url'] ?? ''),
             'has_global_api_key' => (string) ($settings['global_api_key'] ?? '') !== '',
             'default_instance' => $defInst,
+            'assistant_instance' => (string) ($settings['assistant_instance'] ?? ''),
+            'assistant_phone' => (string) ($settings['assistant_phone'] ?? ''),
             'default_display_name' => resolveInstanceDisplayName($defInst, $settings),
             'has_instance_token' => (string) ($settings['instance_token'] ?? '') !== '',
             'min_delay_seconds' => (int) ($settings['min_delay_seconds'] ?? 18),
             'max_delay_seconds' => (int) ($settings['max_delay_seconds'] ?? 138),
             'daily_limit_per_instance' => (int) ($settings['daily_limit_per_instance'] ?? 120),
             'cron_url_hint' => $cronToken !== '' ? ($appUrl . '/api/evolution-worker.php?cron_token=' . $cronToken) : null,
+            'alerts_cron_url_hint' => $cronToken !== '' ? ($appUrl . '/api/whatsapp-alerts-worker.php?cron_token=' . $cronToken) : null,
         ],
+        'verified_assistant_users' => $verifiedAssistantUsers,
         'instances' => array_values($instancesMap),
         'contacts' => $contacts,
         'campaigns' => is_array($campaignsRes['body']) ? $campaignsRes['body'] : [],
