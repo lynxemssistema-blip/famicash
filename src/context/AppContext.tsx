@@ -477,17 +477,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setGroupSettlements([]);
   }, []);
 
+  const selectedGroupIdRef = useRef<string | null>(selectedGroupId);
+  selectedGroupIdRef.current = selectedGroupId;
+
   const setWorkspaceToPersonal = useCallback(() => {
+    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    if (selectedGroupIdRef.current === null) return;
+    selectedGroupIdRef.current = null;
+    workspaceFetchSeqRef.current += 1;
     clearWorkspaceScopedData();
     setSelectedGroupId(null);
-    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
   }, [clearWorkspaceScopedData]);
 
   const setWorkspaceToGroup = useCallback(
     (groupId: string) => {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, groupId);
+      if (selectedGroupIdRef.current === groupId) return;
+      selectedGroupIdRef.current = groupId;
+      workspaceFetchSeqRef.current += 1;
       clearWorkspaceScopedData();
       setSelectedGroupId(groupId);
-      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, groupId);
     },
     [clearWorkspaceScopedData]
   );
@@ -522,6 +531,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (authUser: AuthUser | null) => {
       lastLoadedUserIdRef.current = authUser?.id ?? null;
       if (!authUser) {
+        workspaceFetchSeqRef.current += 1;
         setProfile(null);
         setGroups([]);
         clearWorkspaceScopedData();
