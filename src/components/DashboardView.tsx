@@ -110,7 +110,7 @@ export function DashboardView({
           onChange={handleCameraPick}
           className="hidden"
         />
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             aria-label="Escanear Notinha com IA"
@@ -121,17 +121,17 @@ export function DashboardView({
                 onOpenSubscription('pro_yearly');
               }
             }}
-            className="rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.98] text-white p-2.5 shadow-sm shadow-emerald-600/20 flex flex-col items-start justify-between gap-2 transition-all text-left"
+            className="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.98] text-white px-2 py-1.5 shadow-xs flex items-center gap-1.5 transition-all text-left"
           >
-            <span className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Camera className="w-4 h-4" />
+            <span className="w-6 h-6 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+              <Camera className="w-3.5 h-3.5" />
             </span>
-            <div className="min-w-0 w-full">
-              <p className="text-xs font-bold leading-tight flex items-center gap-1 truncate">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold leading-tight flex items-center gap-0.5 truncate">
                 <span className="truncate">Notinha IA</span>
-                <Sparkles className="w-3 h-3 text-amber-200 shrink-0" />
+                <Sparkles className="w-2.5 h-2.5 text-amber-200 shrink-0" />
               </p>
-              <p className="text-[10px] text-emerald-50/85 truncate mt-0.5">
+              <p className="text-[9px] text-emerald-50/85 truncate leading-tight">
                 Foto / Cupom
               </p>
             </div>
@@ -141,17 +141,17 @@ export function DashboardView({
             type="button"
             aria-label="Importar Extrato / Fatura e Conciliar"
             onClick={onOpenReconciliation}
-            className="rounded-2xl bg-white hover:bg-sky-50/70 active:scale-[0.98] border border-sky-200/80 p-2.5 shadow-xs flex flex-col items-start justify-between gap-2 transition-all text-left"
+            className="rounded-xl bg-white hover:bg-sky-50/70 active:scale-[0.98] border border-sky-200/80 px-2 py-1.5 shadow-xs flex items-center gap-1.5 transition-all text-left"
           >
-            <span className="w-8 h-8 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-              <Landmark className="w-4 h-4" />
+            <span className="w-6 h-6 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+              <Landmark className="w-3.5 h-3.5" />
             </span>
-            <div className="min-w-0 w-full">
-              <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-slate-900 leading-tight truncate">
                 Extrato
               </p>
-              <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                OFX / CSV / PDF / ZIP
+              <p className="text-[9px] text-slate-500 truncate leading-tight">
+                OFX/CSV/PDF
               </p>
             </div>
           </button>
@@ -160,16 +160,16 @@ export function DashboardView({
             type="button"
             aria-label="Emitir Relatórios Financeiros"
             onClick={onOpenReports}
-            className="rounded-2xl bg-white hover:bg-violet-50/70 active:scale-[0.98] border border-violet-200/80 p-2.5 shadow-xs flex flex-col items-start justify-between gap-2 transition-all text-left"
+            className="rounded-xl bg-white hover:bg-violet-50/70 active:scale-[0.98] border border-violet-200/80 px-2 py-1.5 shadow-xs flex items-center gap-1.5 transition-all text-left"
           >
-            <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-              <FileBarChart2 className="w-4 h-4" />
+            <span className="w-6 h-6 rounded-lg bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <FileBarChart2 className="w-3.5 h-3.5" />
             </span>
-            <div className="min-w-0 w-full">
-              <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-slate-900 leading-tight truncate">
                 Relatórios
               </p>
-              <p className="text-[10px] text-slate-500 truncate mt-0.5">
+              <p className="text-[9px] text-slate-500 truncate leading-tight">
                 PDF / Excel
               </p>
             </div>
@@ -180,118 +180,27 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => setActiveTab('investments')}
-          className="mt-2 w-full rounded-2xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 hover:from-emerald-950 hover:to-teal-900 text-white px-3.5 py-2.5 flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition-all"
+          className="mt-1.5 w-full rounded-xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 hover:from-emerald-950 hover:to-teal-900 text-white px-2.5 py-2 flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition-all"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-4 h-4 text-emerald-200" />
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-200" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="text-xs font-extrabold truncate">Simulador de Investimentos</p>
+                <p className="text-[11px] font-extrabold truncate">Simulador de Investimentos</p>
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold shrink-0">
                   Novo • Grátis
                 </span>
               </div>
-              <p className="text-[10px] text-emerald-100/90 truncate">
-                Compare Poupança, CDB, Tesouro e LCI/LCA com impostos reais
+              <p className="text-[9px] text-emerald-100/90 truncate">
+                Poupança, CDB, Tesouro e LCI/LCA com impostos reais
               </p>
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-emerald-200 shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
         </button>
       </div>
-
-      {/* Main Page Subscription Hiring / Management Card (Identical options for Free and Paid) */}
-      <section className="rounded-3xl bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white p-4 shadow-md space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold">
-              <Crown className="w-3 h-3 text-amber-300" />
-              {isSuperAdmin
-                ? 'FamiCash Super Admin'
-                : isPersonalPro
-                ? 'FamiCash Pro Individual Ativo'
-                : isPro
-                ? 'Pro Ativo no Grupo'
-                : 'Versão Grátis ativa • Planos & Pacotes'}
-            </span>
-            <h2 className="text-sm font-extrabold mt-1.5">
-              {isGroup && workspace.type === 'group'
-                ? `${getGroupPlanTierLabel(workspace.group.plan_tier)} • Até ${activeGroupMaxMembers} pessoas`
-                : 'Assinaturas Individuais e Pacotes de Grupo (2 a 50 pessoas)'}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenSubscription(
-                isGroup ? 'group_5_yearly' : 'pro_yearly',
-                isGroup && workspace.type === 'group' ? workspace.group.id : null
-              )
-            }
-            className="text-[11px] font-bold text-amber-200 hover:text-amber-100 shrink-0"
-          >
-            Ver opções
-          </button>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenSubscription('pro_monthly')}
-            className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-2.5 text-left transition-all"
-          >
-            <span className="text-[10px] font-semibold text-emerald-200 block">Pro Mensal</span>
-            <span className="text-xs sm:text-sm font-extrabold text-white tabular-nums">
-              {formatCurrency(PRO_MONTHLY_PRICE)}
-              <span className="text-[9px] font-normal text-slate-300">/mês</span>
-            </span>
-            <span className="text-[10px] text-emerald-300 font-bold block mt-0.5 truncate">
-              Individual &rarr;
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenSubscription('pro_yearly')}
-            className="rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 p-2.5 text-left transition-all shadow-sm"
-          >
-            <span className="inline-block px-1.5 py-0.5 rounded bg-slate-950 text-emerald-300 text-[9px] font-extrabold uppercase">
-              40% OFF
-            </span>
-            <span className="text-xs sm:text-sm font-extrabold tabular-nums block mt-0.5">
-              {formatCurrency(PRO_YEARLY_PRICE)}
-              <span className="text-[9px] font-bold">/ano</span>
-            </span>
-            <span className="text-[10px] font-bold block truncate">
-              {formatCurrency(PRO_YEARLY_MONTHLY_EQUIV)}/mês &rarr;
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onOpenSubscription(
-                'group_5_yearly',
-                isGroup && workspace.type === 'group' ? workspace.group.id : null
-              )
-            }
-            className="rounded-2xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-50 p-2.5 text-left transition-all"
-          >
-            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-200">
-              <Users className="w-3 h-3 shrink-0" />
-              <span>Grupos</span>
-            </span>
-            <span className="text-xs font-extrabold block mt-0.5 leading-tight">
-              2 a 50 pessoas
-            </span>
-            <span className="text-[10px] text-amber-200 font-bold block mt-0.5 truncate">
-              {GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF anual &rarr;
-            </span>
-          </button>
-        </div>
-      </section>
 
       {/* Upcoming Financings, Debt Installments & Recurring Bills */}
       {upcomingSchedules.length > 0 && (
@@ -418,6 +327,97 @@ export function DashboardView({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Main Page Subscription Hiring / Management Card (Identical options for Free and Paid) */}
+      <section className="rounded-3xl bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white p-4 shadow-md space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold">
+              <Crown className="w-3 h-3 text-amber-300" />
+              {isSuperAdmin
+                ? 'FamiCash Super Admin'
+                : isPersonalPro
+                ? 'FamiCash Pro Individual Ativo'
+                : isPro
+                ? 'Pro Ativo no Grupo'
+                : 'Versão Grátis ativa • Planos & Pacotes'}
+            </span>
+            <h2 className="text-sm font-extrabold mt-1.5">
+              {isGroup && workspace.type === 'group'
+                ? `${getGroupPlanTierLabel(workspace.group.plan_tier)} • Até ${activeGroupMaxMembers} pessoas`
+                : 'Assinaturas Individuais e Pacotes de Grupo (2 a 50 pessoas)'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenSubscription(
+                isGroup ? 'group_5_yearly' : 'pro_yearly',
+                isGroup && workspace.type === 'group' ? workspace.group.id : null
+              )
+            }
+            className="text-[11px] font-bold text-amber-200 hover:text-amber-100 shrink-0"
+          >
+            Ver opções
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenSubscription('pro_monthly')}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-2.5 text-left transition-all"
+          >
+            <span className="text-[10px] font-semibold text-emerald-200 block">Pro Mensal</span>
+            <span className="text-xs sm:text-sm font-extrabold text-white tabular-nums">
+              {formatCurrency(PRO_MONTHLY_PRICE)}
+              <span className="text-[9px] font-normal text-slate-300">/mês</span>
+            </span>
+            <span className="text-[10px] text-emerald-300 font-bold block mt-0.5 truncate">
+              Individual &rarr;
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSubscription('pro_yearly')}
+            className="rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 p-2.5 text-left transition-all shadow-sm"
+          >
+            <span className="inline-block px-1.5 py-0.5 rounded bg-slate-950 text-emerald-300 text-[9px] font-extrabold uppercase">
+              40% OFF
+            </span>
+            <span className="text-xs sm:text-sm font-extrabold tabular-nums block mt-0.5">
+              {formatCurrency(PRO_YEARLY_PRICE)}
+              <span className="text-[9px] font-bold">/ano</span>
+            </span>
+            <span className="text-[10px] font-bold block truncate">
+              {formatCurrency(PRO_YEARLY_MONTHLY_EQUIV)}/mês &rarr;
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onOpenSubscription(
+                'group_5_yearly',
+                isGroup && workspace.type === 'group' ? workspace.group.id : null
+              )
+            }
+            className="rounded-2xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-50 p-2.5 text-left transition-all"
+          >
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-200">
+              <Users className="w-3 h-3 shrink-0" />
+              <span>Grupos</span>
+            </span>
+            <span className="text-xs font-extrabold block mt-0.5 leading-tight">
+              2 a 50 pessoas
+            </span>
+            <span className="text-[10px] text-amber-200 font-bold block mt-0.5 truncate">
+              {GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF anual &rarr;
+            </span>
+          </button>
+        </div>
       </section>
     </div>
   );
