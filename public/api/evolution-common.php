@@ -136,6 +136,78 @@ function normalizeWhatsappPhone(string $raw): string
     return $digits;
 }
 
+/** @return string[] */
+function buildBrPhoneVariants(string $rawPhone): array
+{
+    $phone = normalizeWhatsappPhone($rawPhone);
+    if ($phone === '') {
+        return [];
+    }
+    $variants = [$phone];
+    if (str_starts_with($phone, '55')) {
+        if (strlen($phone) === 12) {
+            $variants[] = substr($phone, 0, 4) . '9' . substr($phone, 4);
+        } elseif (strlen($phone) === 13 && $phone[4] === '9') {
+            $variants[] = substr($phone, 0, 4) . substr($phone, 5);
+        }
+    }
+    return array_values(array_unique($variants));
+}
+
+function extractEvolutionErrorMessage(array $res, string $fallback): string
+{
+    $body = $res['body'] ?? null;
+    if (is_array($body)) {
+        $respMsg = $body['response']['message'] ?? null;
+        if (is_string($respMsg) && trim($respMsg) !== '') {
+            return trim($respMsg);
+        }
+        if (is_array($respMsg)) {
+            $parts = [];
+            foreach ($respMsg as $entry) {
+                if (is_string($entry) && trim($entry) !== '') {
+                    $parts[] = trim($entry);
+                } elseif (is_array($entry)) {
+                    $num = (string) ($entry['number'] ?? '');
+                    if (array_key_exists('exists', $entry) && $entry['exists'] === false) {
+                        $parts[] = $num !== ''
+                            ? "Número {$num} não possui WhatsApp ativo"
+                            : 'Número sem WhatsApp ativo';
+                    } elseif (!empty($entry['message'])) {
+                        $parts[] = trim((string) $entry['message']);
+                    } else {
+                        $encoded = json_encode($entry, JSON_UNESCAPED_UNICODE);
+                        if (is_string($encoded) && $encoded !== '') {
+                            $parts[] = $encoded;
+                        }
+                    }
+                }
+            }
+            if (!empty($parts)) {
+                return implode('; ', $parts);
+            }
+        }
+        if (isset($body['errors'][0]['description'])) {
+            return (string) $body['errors'][0]['description'];
+        }
+        if (!empty($body['message'])) {
+            return is_array($body['message'])
+                ? implode('; ', array_map('strval', $body['message']))
+                : (string) $body['message'];
+        }
+        if (!empty($body['error'])) {
+            return (string) $body['error'];
+        }
+    }
+    if (!empty($res['raw']) && is_string($res['raw'])) {
+        $snippet = trim(mb_substr($res['raw'], 0, 220));
+        if ($snippet !== '') {
+            return $fallback . ' (' . $snippet . ')';
+        }
+    }
+    return $fallback;
+}
+
 function sanitizeContactFirstName(string $contactName): string
 {
     $clean = trim(preg_replace('/\s+/', ' ', $contactName) ?? '');

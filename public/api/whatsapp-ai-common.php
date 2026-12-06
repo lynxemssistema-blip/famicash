@@ -13,22 +13,6 @@ require_once __DIR__ . '/evolution-common.php';
 
 const WHATSAPP_FREE_MONTHLY_AI_QUOTA = 5;
 
-/** @return string[] */
-function buildBrPhoneVariants(string $rawPhone): array
-{
-    $phone = normalizeWhatsappPhone($rawPhone);
-    if ($phone === '') return [];
-    $variants = [$phone];
-    if (str_starts_with($phone, '55')) {
-        if (strlen($phone) === 12) {
-            $variants[] = substr($phone, 0, 4) . '9' . substr($phone, 4);
-        } elseif (strlen($phone) === 13 && $phone[4] === '9') {
-            $variants[] = substr($phone, 0, 4) . substr($phone, 5);
-        }
-    }
-    return array_values(array_unique($variants));
-}
-
 function resolveAssistantInstanceName(array $settings, string $fallback = ''): string
 {
     $assist = trim((string) ($settings['assistant_instance'] ?? ''));
@@ -58,12 +42,13 @@ function resolveBotWhatsappPhone(array $settings, string $instanceName): string
 
     $apiUrl = trim((string) ($settings['api_url'] ?? ''));
     $globalKey = trim((string) ($settings['global_api_key'] ?? ''));
-    if ($apiUrl === '' || $globalKey === '') {
+    $keyToUse = $globalKey !== '' ? $globalKey : trim((string) ($settings['instance_token'] ?? ''));
+    if ($apiUrl === '' || $keyToUse === '') {
         return '';
     }
 
     try {
-        $instRes = evolutionRequest($apiUrl, $globalKey, 'GET', '/instance/fetchInstances', null, 10);
+        $instRes = evolutionRequest($apiUrl, $keyToUse, 'GET', '/instance/fetchInstances', null, 10);
         if ($instRes['status'] >= 200 && $instRes['status'] < 300 && is_array($instRes['body'])) {
             foreach ($instRes['body'] as $item) {
                 if (!is_array($item)) continue;
@@ -72,8 +57,15 @@ function resolveBotWhatsappPhone(array $settings, string $instanceName): string
                 if ($name === '' || mb_strtolower($name) !== mb_strtolower($instanceName)) {
                     continue;
                 }
-                $ownerJid = (string) ($instObj['ownerJid'] ?? $instObj['owner'] ?? $item['ownerJid'] ?? '');
-                $num = normalizeWhatsappPhone($ownerJid !== '' ? $ownerJid : (string) ($instObj['number'] ?? ''));
+                $ownerJid = (string) (
+                    $instObj['ownerJid']
+                    ?? $instObj['owner']
+                    ?? $item['ownerJid']
+                    ?? $instObj['number']
+                    ?? $item['number']
+                    ?? ''
+                );
+                $num = normalizeWhatsappPhone($ownerJid);
                 if ($num !== '') {
                     return $num;
                 }
@@ -92,6 +84,7 @@ function evolutionSendWhatsAppText(
     string $text
 ): array {
     $apiUrl = trim((string) ($settings['api_url'] ?? ''));
+    $globalKey = trim((string) ($settings['global_api_key'] ?? ''));
     $keyToUse = resolveInstanceApiKey($settings, $instanceName);
     if ($apiUrl === '' || $keyToUse === '') {
         throw new RuntimeException('Evolution API URL ou API Key não configurada.');
@@ -102,23 +95,54 @@ function evolutionSendWhatsAppText(
         throw new RuntimeException('Número WhatsApp de destino inválido.');
     }
 
-    $res = evolutionRequest(
-        $apiUrl,
-        $keyToUse,
-        'POST',
-        '/message/sendText/' . rawurlencode($instanceName),
-        [
-            'number' => $targetPhone,
-            'text' => $text,
-        ],
-        20
-    );
-
-    if ($res['status'] >= 400) {
-        throw new RuntimeException(extractAsaasErrorMessage($res, 'Erro HTTP ' . $res['status'] . ' ao enviar mensagem na Evolution API.'));
+    $candidates = buildBrPhoneVariants($targetPhone);
+    if (empty($candidates)) {
+        $candidates = [$targetPhone];
     }
 
-    return $res;
+    $lastRes = ['status' => 500, 'body' => null, 'raw' => ''];
+    $encodedInstance = rawurlencode($instanceName);
+
+    foreach ($candidates as $candidate) {
+        $res = evolutionRequest(
+            $apiUrl,
+            $keyToUse,
+            'POST',
+            '/message/sendText/' . $encodedInstance,
+            [
+                'number' => $candidate,
+                'text' => $text,
+            ],
+            20
+        );
+
+        if (($res['status'] === 401 || $res['status'] === 403) && $globalKey !== '' && $keyToUse !== $globalKey) {
+            $res = evolutionRequest(
+                $apiUrl,
+                $globalKey,
+                'POST',
+                '/message/sendText/' . $encodedInstance,
+                [
+                    'number' => $candidate,
+                    'text' => $text,
+                ],
+                20
+            );
+        }
+
+        if ($res['status'] >= 200 && $res['status'] < 400) {
+            return $res;
+        }
+
+        $lastRes = $res;
+        if ($res['status'] !== 400) {
+            break;
+        }
+    }
+
+    throw new RuntimeException(
+        extractEvolutionErrorMessage($lastRes, 'Erro HTTP ' . $lastRes['status'] . ' ao enviar mensagem na Evolution API.')
+    );
 }
 
 /** @return array{base64: string, mime_type: string}|null */

@@ -240,38 +240,48 @@ try {
         }
 
         try {
-            if ($creativeUrl !== '') {
-                $sendRes = evolutionRequest(
-                    $apiUrl,
-                    $keyToUse,
-                    'POST',
-                    '/message/sendMedia/' . rawurlencode($instanceName),
-                    [
-                        'number' => $phone,
-                        'mediatype' => 'image',
-                        'mimetype' => str_ends_with(strtolower($creativeUrl), '.png') ? 'image/png' : 'image/jpeg',
-                        'caption' => $messageText,
-                        'media' => $creativeUrl,
-                        'fileName' => basename(parse_url($creativeUrl, PHP_URL_PATH) ?: 'famicash-criativo.jpg'),
-                    ],
-                    30
-                );
-            } else {
-                $sendRes = evolutionRequest(
-                    $apiUrl,
-                    $keyToUse,
-                    'POST',
-                    '/message/sendText/' . rawurlencode($instanceName),
-                    [
-                        'number' => $phone,
-                        'text' => $messageText,
-                    ],
-                    25
-                );
+            $phoneCandidates = buildBrPhoneVariants($phone);
+            if (empty($phoneCandidates)) {
+                $phoneCandidates = [$phone];
+            }
+            $sendRes = ['status' => 500, 'body' => null, 'raw' => ''];
+            foreach ($phoneCandidates as $candidatePhone) {
+                if ($creativeUrl !== '') {
+                    $sendRes = evolutionRequest(
+                        $apiUrl,
+                        $keyToUse,
+                        'POST',
+                        '/message/sendMedia/' . rawurlencode($instanceName),
+                        [
+                            'number' => $candidatePhone,
+                            'mediatype' => 'image',
+                            'mimetype' => str_ends_with(strtolower($creativeUrl), '.png') ? 'image/png' : 'image/jpeg',
+                            'caption' => $messageText,
+                            'media' => $creativeUrl,
+                            'fileName' => basename(parse_url($creativeUrl, PHP_URL_PATH) ?: 'famicash-criativo.jpg'),
+                        ],
+                        30
+                    );
+                } else {
+                    $sendRes = evolutionRequest(
+                        $apiUrl,
+                        $keyToUse,
+                        'POST',
+                        '/message/sendText/' . rawurlencode($instanceName),
+                        [
+                            'number' => $candidatePhone,
+                            'text' => $messageText,
+                        ],
+                        25
+                    );
+                }
+                if ($sendRes['status'] < 400 || $sendRes['status'] !== 400) {
+                    break;
+                }
             }
 
             if ($sendRes['status'] >= 400) {
-                throw new RuntimeException(extractAsaasErrorMessage($sendRes, 'Erro HTTP ' . $sendRes['status'] . ' na Evolution API.'));
+                throw new RuntimeException(extractEvolutionErrorMessage($sendRes, 'Erro HTTP ' . $sendRes['status'] . ' na Evolution API.'));
             }
 
             $doneTs = time();

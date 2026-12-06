@@ -1746,7 +1746,7 @@ export const supabaseService: DataService = {
       const { data: txData, error: txErr } = await client
         .from('transactions')
         .insert({
-          user_id: input.from_user_id,
+          user_id: userId,
           group_id: input.group_id,
           category_id: null,
           type: 'expense',
@@ -1760,7 +1760,9 @@ export const supabaseService: DataService = {
         })
         .select('id')
         .single();
-      if (!txErr && txData?.id) {
+      if (txErr) {
+        console.warn('Settlement mirror insert warning:', txErr);
+      } else if (txData?.id) {
         mirroredTxId = String(txData.id);
       }
     }

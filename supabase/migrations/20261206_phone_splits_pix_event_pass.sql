@@ -143,7 +143,7 @@ create or replace function public.rotate_public_split_token(p_group_id uuid)
 returns text
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_token text;
@@ -152,7 +152,7 @@ begin
     raise exception 'Apenas o administrador do grupo pode gerar ou renovar o link público de rateio.';
   end if;
 
-  v_token := encode(gen_random_bytes(16), 'hex');
+  v_token := encode(extensions.gen_random_bytes(16), 'hex');
 
   update public.family_groups
   set public_split_token = v_token
