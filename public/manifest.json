@@ -9,6 +9,22 @@
   "orientation": "portrait",
   "theme_color": "#059669",
   "background_color": "#f8fafc",
+  "share_target": {
+    "action": "/share-receipt",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "receipt",
+          "accept": ["image/*", "application/pdf", ".png", ".jpg", ".jpeg", ".webp", ".pdf"]
+        }
+      ]
+    }
+  },
   "icons": [
     {
       "src": "/icons/icon-192.png",

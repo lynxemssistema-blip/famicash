@@ -5,6 +5,7 @@ export type BankAccountType = 'checking' | 'savings' | 'credit_card';
 export type StatementFileFormat = 'ofx' | 'csv' | 'pdf';
 export type ScheduledItemKind = 'financing' | 'debt_installment' | 'recurring' | 'scheduled';
 export type ScheduledItemStatus = 'active' | 'completed' | 'paused';
+export type BudgetBucket = 'essential' | 'want' | 'investment';
 export type PlanTier = 'free' | 'pro';
 export type GroupPlanTier = 'free' | 'group_2' | 'group_5' | 'group_15' | 'group_50' | 'event_15' | 'event_50';
 export type PlanStatus = 'active' | 'pending' | 'past_due' | 'canceled';
@@ -249,9 +250,30 @@ export interface Transaction {
   paid_by_user_id?: string | null;
   split_mode?: SplitMode;
   is_settlement?: boolean;
+  installment_group_id?: string | null;
+  installment_index?: number | null;
+  installment_total?: number | null;
   source?: TransactionSource;
   source_transcript?: string | null;
   created_at: string;
+}
+
+export interface CategoryBudget {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  category_id: string;
+  monthly_limit: number;
+  bucket: BudgetBucket;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CategoryBudgetInput {
+  group_id: string | null;
+  category_id: string;
+  monthly_limit: number;
+  bucket: BudgetBucket;
 }
 
 export interface TransactionSplit {
@@ -355,6 +377,9 @@ export interface TransactionInput {
   paid_by_user_id?: string | null;
   split_mode?: SplitMode;
   is_settlement?: boolean;
+  installment_group_id?: string | null;
+  installment_index?: number | null;
+  installment_total?: number | null;
   source?: TransactionSource;
   source_transcript?: string | null;
   splits?: TransactionSplitInput[];

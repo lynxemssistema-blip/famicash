@@ -60,6 +60,25 @@ export function normalizeReceiptResult(
   };
 }
 
+const MAX_PDF_RECEIPT_BYTES = 4 * 1024 * 1024;
+
+export function isPdfReceiptFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  const name = (file.name || '').toLowerCase();
+  return mime === 'application/pdf' || name.endsWith('.pdf');
+}
+
+async function encodeFileBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export async function scanReceipt(params: {
   file: File;
   compressed?: CompressedReceiptImage;
@@ -67,7 +86,14 @@ export async function scanReceipt(params: {
   mode: 'supabase' | 'demo';
 }): Promise<ScanReceiptOutput> {
   const { file, categories, mode } = params;
-  const compressed = params.compressed ?? (await compressReceiptImage(file));
+  const isPdf = isPdfReceiptFile(file);
+  if (isPdf && file.size > MAX_PDF_RECEIPT_BYTES) {
+    throw new Error('O comprovante PDF excede 4 MB. Tente uma captura de tela ou PDF menor.');
+  }
+  const compressed = isPdf ? null : params.compressed ?? (await compressReceiptImage(file));
+  const payloadBase64 = isPdf ? await encodeFileBase64(file) : compressed!.base64;
+  const payloadMimeType = isPdf ? 'application/pdf' : compressed!.mimeType;
+  const previewDataUrl = compressed ? compressed.previewDataUrl : '';
   const todayDate = getTodayISO();
 
   if (mode === 'demo') {
@@ -77,17 +103,19 @@ export async function scanReceipt(params: {
       categories.find((c) => c.type === 'expense');
 
     return {
-      previewDataUrl: compressed.previewDataUrl,
+      previewDataUrl,
       result: normalizeReceiptResult(
         {
           is_receipt: true,
-          description: 'Supermercado (Leitura Demo IA)',
-          amount: 148.9,
+          description: isPdf ? 'Comprovante Pix PDF (Demo IA)' : 'Supermercado (Leitura Demo IA)',
+          amount: isPdf ? 85.5 : 148.9,
           transaction_date: todayDate,
           type: 'expense',
           category_id: marketCat?.id ?? '',
           confidence: 'high',
-          items_summary: 'Simulação offline — em produção lê sua foto real com Gemini 2.5 Flash',
+          items_summary: isPdf
+            ? 'PDF Pix simulado — em produção extrai recebedor, valor e data com Gemini 2.5 Flash'
+            : 'Simulação offline — em produção lê sua foto real com Gemini 2.5 Flash',
           warning: '',
         },
         categories,
@@ -113,8 +141,8 @@ export async function scanReceipt(params: {
       Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({
-      image_base64: compressed.base64,
-      mime_type: compressed.mimeType,
+      image_base64: payloadBase64,
+      mime_type: payloadMimeType,
       today_date: todayDate,
       categories: categories.map((c) => ({ id: c.id, name: c.name, type: c.type })),
     }),
@@ -135,7 +163,7 @@ export async function scanReceipt(params: {
   }
 
   return {
-    previewDataUrl: compressed.previewDataUrl,
+    previewDataUrl,
     result: normalizeReceiptResult(payload.result, categories, todayDate),
   };
 }

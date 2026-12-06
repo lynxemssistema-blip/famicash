@@ -6,6 +6,8 @@ import type {
   BankStatement,
   BankStatementInput,
   Category,
+  CategoryBudget,
+  CategoryBudgetInput,
   FamilyGroup,
   FamilyMemberWithProfile,
   Goal,
@@ -198,4 +200,9 @@ export interface DataService {
     userId: string,
     input: GroupSettlementInput
   ): Promise<GroupSettlement>;
+
+  // Category Budgets & 50-30-20
+  getCategoryBudgets(userId: string, groupId: string | null): Promise<CategoryBudget[]>;
+  upsertCategoryBudget(userId: string, input: CategoryBudgetInput): Promise<CategoryBudget>;
+  deleteCategoryBudget(budgetId: string): Promise<void>;
 }

@@ -85,7 +85,10 @@ import type {
   BankAccountInput,
   BankStatement,
   BankStatementInput,
+  BudgetBucket,
   Category,
+  CategoryBudget,
+  CategoryBudgetInput,
   FamilyGroup,
   FamilyMember,
   FamilyMemberWithProfile,
@@ -219,6 +222,15 @@ function mapTransactionRecord(row: Record<string, unknown>): Transaction {
     paid_by_user_id: row.paid_by_user_id ? String(row.paid_by_user_id) : null,
     split_mode: (row.split_mode as SplitMode) ?? 'none',
     is_settlement: Boolean(row.is_settlement),
+    installment_group_id: row.installment_group_id ? String(row.installment_group_id) : null,
+    installment_index:
+      row.installment_index !== null && row.installment_index !== undefined
+        ? Number(row.installment_index)
+        : null,
+    installment_total:
+      row.installment_total !== null && row.installment_total !== undefined
+        ? Number(row.installment_total)
+        : null,
     source: (row.source as TransactionSource) ?? 'app',
     source_transcript: row.source_transcript ? String(row.source_transcript) : null,
     created_at: String(row.created_at),
@@ -939,6 +951,9 @@ export const supabaseService: DataService = {
         paid_by_user_id: input.paid_by_user_id ?? (input.group_id ? userId : null),
         split_mode: input.split_mode ?? 'none',
         is_settlement: Boolean(input.is_settlement),
+        installment_group_id: input.installment_group_id ?? null,
+        installment_index: input.installment_index ?? null,
+        installment_total: input.installment_total ?? null,
         source: input.source ?? 'app',
         source_transcript: input.source_transcript ?? null,
       })
@@ -1035,6 +1050,13 @@ export const supabaseService: DataService = {
         scheduled_item_id: input.scheduled_item_id ?? null,
         bank_name: input.bank_name ?? null,
         external_id: externalId,
+        paid_by_user_id: input.paid_by_user_id ?? (input.group_id ? userId : null),
+        split_mode: input.split_mode ?? 'none',
+        is_settlement: Boolean(input.is_settlement),
+        installment_group_id: input.installment_group_id ?? null,
+        installment_index: input.installment_index ?? null,
+        installment_total: input.installment_total ?? null,
+        source: input.source ?? 'app',
       });
     });
 
@@ -1885,5 +1907,103 @@ export const supabaseService: DataService = {
       })),
       auditLogs: (auditRes.data ?? []) as AuditLog[],
     });
+  },
+
+  async getCategoryBudgets(userId: string, groupId: string | null): Promise<CategoryBudget[]> {
+    const client = requireClient();
+    let query = client.from('category_budgets').select('*');
+    if (groupId) {
+      query = query.eq('group_id', groupId);
+    } else {
+      query = query.is('group_id', null).eq('user_id', userId);
+    }
+    const { data, error } = await query;
+    if (error) {
+      const msg = (error.message ?? '').toLowerCase();
+      if (msg.includes('category_budgets') || error.code === '42P01') return [];
+      throw translateError(error, 'Erro ao carregar orçamentos por categoria.');
+    }
+    return (data ?? []).map((r) => {
+      const row = r as Record<string, unknown>;
+      return {
+        id: String(row.id),
+        user_id: String(row.user_id),
+        group_id: row.group_id ? String(row.group_id) : null,
+        category_id: String(row.category_id),
+        monthly_limit: Number(row.monthly_limit ?? 0),
+        bucket: (row.bucket as BudgetBucket) ?? 'essential',
+        created_at: String(row.created_at ?? ''),
+        updated_at: String(row.updated_at ?? ''),
+      };
+    });
+  },
+
+  async upsertCategoryBudget(userId: string, input: CategoryBudgetInput): Promise<CategoryBudget> {
+    const client = requireClient();
+    let existingQuery = client
+      .from('category_budgets')
+      .select('id')
+      .eq('category_id', input.category_id);
+    if (input.group_id) {
+      existingQuery = existingQuery.eq('group_id', input.group_id);
+    } else {
+      existingQuery = existingQuery.is('group_id', null).eq('user_id', userId);
+    }
+    const { data: existingRow } = await existingQuery.maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    let savedRow: Record<string, unknown> | null = null;
+    let saveError: unknown = null;
+
+    if (existingRow?.id) {
+      const { data, error } = await client
+        .from('category_budgets')
+        .update({
+          monthly_limit: Math.max(0, Number(input.monthly_limit) || 0),
+          bucket: input.bucket,
+          updated_at: nowIso,
+        })
+        .eq('id', String(existingRow.id))
+        .select('*')
+        .single();
+      savedRow = data as Record<string, unknown> | null;
+      saveError = error;
+    } else {
+      const { data, error } = await client
+        .from('category_budgets')
+        .insert({
+          user_id: userId,
+          group_id: input.group_id,
+          category_id: input.category_id,
+          monthly_limit: Math.max(0, Number(input.monthly_limit) || 0),
+          bucket: input.bucket,
+          updated_at: nowIso,
+        })
+        .select('*')
+        .single();
+      savedRow = data as Record<string, unknown> | null;
+      saveError = error;
+    }
+
+    if (saveError || !savedRow) {
+      throw translateError(saveError, 'Erro ao salvar limite da categoria.');
+    }
+
+    return {
+      id: String(savedRow.id),
+      user_id: String(savedRow.user_id),
+      group_id: savedRow.group_id ? String(savedRow.group_id) : null,
+      category_id: String(savedRow.category_id),
+      monthly_limit: Number(savedRow.monthly_limit ?? 0),
+      bucket: (savedRow.bucket as BudgetBucket) ?? 'essential',
+      created_at: String(savedRow.created_at ?? nowIso),
+      updated_at: String(savedRow.updated_at ?? nowIso),
+    };
+  },
+
+  async deleteCategoryBudget(budgetId: string): Promise<void> {
+    const client = requireClient();
+    const { error } = await client.from('category_budgets').delete().eq('id', budgetId);
+    if (error) throw translateError(error, 'Erro ao remover limite da categoria.');
   },
 };

@@ -14,7 +14,7 @@ import { GroupActionModal } from './components/GroupActionModal';
 import { Header } from './components/Header';
 import { InvestmentsView } from './components/InvestmentsView';
 import { LedgerView } from './components/LedgerView';
-import { PlanningHubView } from './components/PlanningHubView';
+import { PlanningHubView, type PlanningSection } from './components/PlanningHubView';
 import { PublicSplitView } from './components/PublicSplitView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { ReceiptViewerModal } from './components/ReceiptViewerModal';
@@ -26,6 +26,7 @@ import { WorkspaceSelectionScreen } from './components/WorkspaceSelectionScreen'
 import { WorkspaceSwitcherModal } from './components/WorkspaceSwitcherModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { isBillingPlanKey } from './lib/plans';
+import { consumePendingSharedReceipt } from './lib/sharedReceipt';
 import type { ReportFilter } from './lib/reports';
 import {
   getNextWorkerPollDelayMs,
@@ -64,6 +65,7 @@ function AppShell() {
     return raw || null;
   });
   const [familySubTab, setFamilySubTab] = useState<'split' | 'group' | 'profile' | 'whatsapp' | 'lgpd' | undefined>(undefined);
+  const [planningSection, setPlanningSection] = useState<PlanningSection | undefined>(undefined);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [groupActionOpen, setGroupActionOpen] = useState(false);
@@ -106,6 +108,29 @@ function AppShell() {
       setSubscriptionModalOpen(true);
     }
   }, [user, mustChangePassword]);
+
+  // Consume Pix receipt / image / PDF shared directly via PWA Web Share Target
+  useEffect(() => {
+    if (!user || mustChangePassword) return;
+    let active = true;
+    consumePendingSharedReceipt().then((shared) => {
+      if (!active || !shared?.file) return;
+      if (!isPro) {
+        openSubscription(
+          'pro_yearly',
+          'A leitura automática de comprovantes Pix compartilhados no PWA faz parte do FamiCash Pro.'
+        );
+        return;
+      }
+      setEditingTx(null);
+      setPendingReceiptFile(shared.file);
+      setQuickAddOpen(true);
+      showToast('Comprovante recebido! Agente IA lendo os dados...', 'info');
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, mustChangePassword, isPro, showToast]);
 
   // Global background WhatsApp campaign runner whenever Super Admin has any page open
   useEffect(() => {
@@ -397,6 +422,10 @@ function AppShell() {
               setFamilySubTab('whatsapp');
               setActiveTab('family');
             }}
+            onOpenPlanningSection={(sec) => {
+              setPlanningSection(sec);
+              setActiveTab('goals');
+            }}
           />
         )}
         {activeTab === 'ledger' && (
@@ -409,6 +438,7 @@ function AppShell() {
         )}
         {activeTab === 'goals' && (
           <PlanningHubView
+            initialSection={planningSection}
             onNewGoal={openNewGoal}
             onEditGoal={openEditGoal}
             onContributeGoal={setContributeGoal}
@@ -417,6 +447,7 @@ function AppShell() {
             onNewScheduledItem={openNewScheduledItem}
             onEditScheduledItem={openEditScheduledItem}
             onOpenReconciliation={openReconciliationModal}
+            onNewCardPurchase={openNewTx}
           />
         )}
         {activeTab === 'investments' && <InvestmentsView />}

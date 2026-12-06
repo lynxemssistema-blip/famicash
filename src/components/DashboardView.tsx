@@ -32,6 +32,7 @@ import type {
 } from '../types/database';
 import { FinancialThermometer } from './FinancialThermometer';
 import { GoalsCarousel } from './GoalsCarousel';
+import type { PlanningSection } from './PlanningHubView';
 import { TransactionFeedItem } from './TransactionFeedItem';
 
 interface DashboardViewProps {
@@ -45,6 +46,7 @@ interface DashboardViewProps {
   onContributeGoal: (goal: GoalWithContributions) => void;
   onOpenGroupSplit: () => void;
   onOpenWhatsAppSetup: () => void;
+  onOpenPlanningSection: (section: PlanningSection) => void;
 }
 
 export function DashboardView({
@@ -58,6 +60,7 @@ export function DashboardView({
   onContributeGoal,
   onOpenGroupSplit,
   onOpenWhatsAppSetup,
+  onOpenPlanningSection,
 }: DashboardViewProps) {
   const {
     user,
@@ -65,6 +68,8 @@ export function DashboardView({
     isSharedGroup,
     transactions,
     scheduledItems,
+    categoryBudgetSummary,
+    cashflowForecast,
     groupSplitSummary,
     whatsappLinked,
     isPro,
@@ -249,6 +254,43 @@ export function DashboardView({
               </div>
             </div>
             <ChevronRight className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+          </button>
+        )}
+
+        {/* Atalho discreto para Orçamento 50-30-20 e Previsão 90d */}
+        {(categoryBudgetSummary.overBudgetCount > 0 || categoryBudgetSummary.warningCount > 0) ? (
+          <button
+            type="button"
+            onClick={() => onOpenPlanningSection('budget')}
+            className="mt-1.5 w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors"
+          >
+            <span className="text-[10.5px] font-bold text-amber-950 truncate">
+              {categoryBudgetSummary.overBudgetCount > 0
+                ? `${categoryBudgetSummary.overBudgetCount} categoria(s) estourou o teto mensal`
+                : `${categoryBudgetSummary.warningCount} categoria(s) acima de 75% do limite`}
+            </span>
+            <span className="text-[10px] font-extrabold text-amber-800 shrink-0">
+              Ver Orçamento →
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onOpenPlanningSection('forecast')}
+            className="mt-1.5 w-full rounded-xl bg-white hover:bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors"
+          >
+            <span className="text-[10.5px] font-semibold text-slate-600 truncate">
+              Previsão 90d:{' '}
+              <strong
+                className={
+                  cashflowForecast.projected90 < 0 ? 'text-rose-600' : 'text-emerald-700'
+                }
+              >
+                {formatDisplayCurrency(cashflowForecast.projected90, hideValues)}
+              </strong>{' '}
+              • Cartões & 50-30-20
+            </span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           </button>
         )}
 

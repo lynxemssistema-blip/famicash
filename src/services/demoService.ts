@@ -11,6 +11,8 @@ import type {
   BankStatement,
   BankStatementInput,
   Category,
+  CategoryBudget,
+  CategoryBudgetInput,
   FamilyGroup,
   FamilyMember,
   FamilyMemberWithProfile,
@@ -63,6 +65,7 @@ interface DemoStore {
   investmentSimulations?: InvestmentSimulation[];
   transactionSplits?: TransactionSplit[];
   groupSettlements?: GroupSettlement[];
+  categoryBudgets?: CategoryBudget[];
   auditLogs: AuditLog[];
 }
 
@@ -1232,6 +1235,9 @@ export const demoService: DataService = {
       paid_by_user_id: input.paid_by_user_id ?? (input.group_id ? userId : null),
       split_mode: input.split_mode ?? 'none',
       is_settlement: Boolean(input.is_settlement),
+      installment_group_id: input.installment_group_id ?? null,
+      installment_index: input.installment_index ?? null,
+      installment_total: input.installment_total ?? null,
       source: input.source ?? 'app',
       source_transcript: input.source_transcript ?? null,
       created_at: new Date().toISOString(),
@@ -1800,5 +1806,53 @@ export const demoService: DataService = {
       goals: store.goals.filter((g) => g.user_id === userId).map((g) => ({ ...g })),
       auditLogs: (store.auditLogs ?? []).filter((l) => l.user_id === userId).map((l) => ({ ...l })),
     });
+  },
+
+  async getCategoryBudgets(userId: string, groupId: string | null): Promise<CategoryBudget[]> {
+    const store = loadStore();
+    const list = store.categoryBudgets ?? [];
+    return list
+      .filter((b) => (groupId ? b.group_id === groupId : b.group_id === null && b.user_id === userId))
+      .map((b) => ({ ...b }));
+  },
+
+  async upsertCategoryBudget(userId: string, input: CategoryBudgetInput): Promise<CategoryBudget> {
+    const store = loadStore();
+    if (!store.categoryBudgets) store.categoryBudgets = [];
+    const nowIso = new Date().toISOString();
+    const idx = store.categoryBudgets.findIndex((b) =>
+      input.group_id
+        ? b.group_id === input.group_id && b.category_id === input.category_id
+        : b.group_id === null && b.user_id === userId && b.category_id === input.category_id
+    );
+    if (idx !== -1) {
+      store.categoryBudgets[idx] = {
+        ...store.categoryBudgets[idx],
+        monthly_limit: Math.max(0, Number(input.monthly_limit) || 0),
+        bucket: input.bucket,
+        updated_at: nowIso,
+      };
+      saveStore(store);
+      return { ...store.categoryBudgets[idx] };
+    }
+    const created: CategoryBudget = {
+      id: uuid(),
+      user_id: userId,
+      group_id: input.group_id,
+      category_id: input.category_id,
+      monthly_limit: Math.max(0, Number(input.monthly_limit) || 0),
+      bucket: input.bucket,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    store.categoryBudgets.push(created);
+    saveStore(store);
+    return { ...created };
+  },
+
+  async deleteCategoryBudget(budgetId: string): Promise<void> {
+    const store = loadStore();
+    store.categoryBudgets = (store.categoryBudgets ?? []).filter((b) => b.id !== budgetId);
+    saveStore(store);
   },
 };

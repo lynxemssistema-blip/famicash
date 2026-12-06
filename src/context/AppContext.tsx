@@ -17,6 +17,15 @@ import { trackCampaignSignupRef } from '../services/evolutionService';
 import { requestAccountDeletion } from '../services/lgpdService';
 import { supabaseService } from '../services/supabaseService';
 import {
+  computeCategoryBudgetSummary,
+  type CategoryBudgetSummary,
+} from '../lib/categoryBudgets';
+import {
+  computeCashflowForecast,
+  type CashflowForecastResult,
+} from '../lib/cashflowForecast';
+import { addDaysIso } from '../lib/creditCard';
+import {
   calculateGroupSplitSummary,
   computeExpenseSplits,
   type GroupSplitSummary,
@@ -32,6 +41,8 @@ import type {
   BankAccountType,
   BankStatement,
   Category,
+  CategoryBudget,
+  CategoryBudgetInput,
   FamilyMemberWithProfile,
   Goal,
   GoalInput,
@@ -146,6 +157,10 @@ interface AppContextValue {
   allWorkspaceCategories: Category[];
   hiddenCategoryIds: string[];
   transactions: TransactionWithRelations[];
+  rollingTransactions: TransactionWithRelations[];
+  categoryBudgets: CategoryBudget[];
+  categoryBudgetSummary: CategoryBudgetSummary;
+  cashflowForecast: CashflowForecastResult;
   goals: GoalWithContributions[];
   bankAccounts: BankAccount[];
   bankStatements: BankStatement[];
@@ -250,6 +265,9 @@ interface AppContextValue {
     alsoShareGroupIds?: string | string[] | null,
     receiptDataUrl?: string | null
   ) => Promise<Transaction>;
+  addInstallmentTransactions: (inputs: TransactionInput[]) => Promise<Transaction[]>;
+  saveCategoryBudget: (input: CategoryBudgetInput) => Promise<CategoryBudget>;
+  deleteCategoryBudget: (budgetId: string) => Promise<void>;
   editTransaction: (
     transactionId: string,
     updates: Partial<TransactionInput>,
@@ -359,6 +377,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [members, setMembers] = useState<FamilyMemberWithProfile[]>([]);
   const [rawCategories, setRawCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
+  const [rollingTransactions, setRollingTransactions] = useState<TransactionWithRelations[]>([]);
+  const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [goals, setGoals] = useState<GoalWithContributions[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [bankStatements, setBankStatements] = useState<BankStatement[]>([]);
@@ -467,6 +487,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setMembers([]);
     setRawCategories([]);
     setTransactions([]);
+    setRollingTransactions([]);
+    setCategoryBudgets([]);
     setGoals([]);
     setBankAccounts([]);
     setBankStatements([]);
@@ -627,9 +649,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsLoadingData(true);
     try {
       const groupId = workspace.type === 'group' ? workspace.group.id : null;
+      const todayIso = getTodayISO();
+      const rangeStart = addDaysIso(todayIso, -120);
+      const rangeEnd = addDaysIso(todayIso, 365);
       const [
         loadedCategories,
         loadedTransactions,
+        loadedRollingTransactions,
+        loadedCategoryBudgets,
         loadedGoals,
         loadedMembers,
         loadedAccounts,
@@ -640,6 +667,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ] = await Promise.all([
         service.getCategories(user.id, groupId),
         service.getTransactions(user.id, groupId, period),
+        service.getTransactionsByDateRange(user.id, groupId, rangeStart, rangeEnd),
+        service.getCategoryBudgets(user.id, groupId),
         service.getGoals(user.id, groupId),
         isSharedGroup && groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
         service.getBankAccounts(user.id, groupId),
@@ -653,6 +682,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (seq !== workspaceFetchSeqRef.current) return;
       setRawCategories(loadedCategories);
       setTransactions(loadedTransactions);
+      setRollingTransactions(loadedRollingTransactions);
+      setCategoryBudgets(loadedCategoryBudgets);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
       setBankAccounts(loadedAccounts);
@@ -1310,6 +1341,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshWhatsAppLinkBadge();
   }, [user, profile, mode, refreshWhatsAppLinkBadge]);
 
+  const categoryBudgetSummary = useMemo(() => {
+    const monthlyIncomeReference = transactions
+      .filter((t) => t.type === 'income' && !t.is_settlement)
+      .reduce((acc, t) => acc + t.amount, 0);
+    return computeCategoryBudgetSummary({
+      transactions,
+      categories,
+      budgets: categoryBudgets,
+      monthlyIncomeReference,
+    });
+  }, [transactions, categories, categoryBudgets]);
+
+  const cashflowForecast = useMemo(() => {
+    const nonCardAccounts = bankAccounts.filter((a) => a.account_type !== 'credit_card');
+    const hasBankAccounts = nonCardAccounts.length > 0;
+    const liquidAccountSum = nonCardAccounts.reduce((acc, a) => acc + a.current_balance, 0);
+    const monthNet = transactions
+      .filter((t) => !t.is_settlement)
+      .reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0);
+
+    const startingBalance = hasBankAccounts ? liquidAccountSum : monthNet;
+    const balanceSourceLabel = hasBankAccounts
+      ? `Saldo em ${nonCardAccounts.length} conta(s) bancária(s)`
+      : 'Saldo líquido estimado do mês atual';
+
+    return computeCashflowForecast({
+      startingBalance,
+      balanceSourceLabel,
+      scheduledItems,
+      futureTransactions: rollingTransactions,
+      bankAccounts,
+      todayIso: getTodayISO(),
+    });
+  }, [bankAccounts, transactions, scheduledItems, rollingTransactions]);
+
   const groupSplitSummary = useMemo(
     () =>
       calculateGroupSplitSummary({
@@ -1670,6 +1736,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return service.getTransactionsByDateRange(user.id, groupId, startDate, endDate);
     },
     [user, service]
+  );
+
+  const addInstallmentTransactions = useCallback(
+    async (inputs: TransactionInput[]) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      if (inputs.length === 0) return [];
+      const created = await service.createTransactionsBatch(user.id, inputs);
+      await refreshWorkspaceData();
+      showToast(
+        `Compra parcelada em ${inputs.length}x registrada nas faturas do cartão!`
+      );
+      return created;
+    },
+    [user, service, refreshWorkspaceData, showToast]
+  );
+
+  const saveCategoryBudget = useCallback(
+    async (input: CategoryBudgetInput) => {
+      if (!user) throw new Error('Usuário não autenticado.');
+      const saved = await service.upsertCategoryBudget(user.id, input);
+      setCategoryBudgets((prev) => {
+        const filtered = prev.filter((b) => b.category_id !== saved.category_id);
+        return [...filtered, saved];
+      });
+      showToast('Limite da categoria salvo!');
+      return saved;
+    },
+    [user, service, showToast]
+  );
+
+  const deleteCategoryBudget = useCallback(
+    async (budgetId: string) => {
+      await service.deleteCategoryBudget(budgetId);
+      setCategoryBudgets((prev) => prev.filter((b) => b.id !== budgetId));
+      showToast('Limite da categoria removido.', 'info');
+    },
+    [service, showToast]
   );
 
   const addBankAccount = useCallback(
@@ -2051,6 +2154,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     allWorkspaceCategories: rawCategories,
     hiddenCategoryIds,
     transactions,
+    rollingTransactions,
+    categoryBudgets,
+    categoryBudgetSummary,
+    cashflowForecast,
     goals,
     bankAccounts,
     bankStatements,
@@ -2124,6 +2231,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     removeCategory,
     restoreDefaultCategory,
     addTransaction,
+    addInstallmentTransactions,
+    saveCategoryBudget,
+    deleteCategoryBudget,
     editTransaction,
     removeTransaction,
     getReceiptUrl,

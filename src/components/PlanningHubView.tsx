@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   Landmark,
   Pencil,
+  PieChart,
   Plus,
   Repeat,
   Target,
@@ -20,9 +21,15 @@ import type {
   ScheduledItemKind,
 } from '../types/database';
 import { BankLogoBadge } from './BankLogoBadge';
+import { CashflowForecastPanel } from './CashflowForecastPanel';
+import { CategoryBudgetPanel } from './CategoryBudgetPanel';
+import { CreditCardsPanel } from './CreditCardsPanel';
 import { GoalsView } from './GoalsView';
 
+export type PlanningSection = 'schedules' | 'accounts' | 'budget' | 'forecast' | 'goals';
+
 interface PlanningHubViewProps {
+  initialSection?: PlanningSection;
   onNewGoal: () => void;
   onEditGoal: (goal: GoalWithContributions) => void;
   onContributeGoal: (goal: GoalWithContributions) => void;
@@ -31,9 +38,9 @@ interface PlanningHubViewProps {
   onNewScheduledItem: () => void;
   onEditScheduledItem: (item: ScheduledItem) => void;
   onOpenReconciliation: () => void;
+  onNewCardPurchase?: () => void;
 }
 
-type HubSection = 'schedules' | 'accounts' | 'goals';
 type KindFilter = 'all' | ScheduledItemKind | 'completed';
 
 const KIND_LABELS: Record<ScheduledItemKind, string> = {
@@ -52,6 +59,7 @@ function isoDiffDays(fromIso: string, toIso: string): number {
 }
 
 export function PlanningHubView({
+  initialSection,
   onNewGoal,
   onEditGoal,
   onContributeGoal,
@@ -60,11 +68,18 @@ export function PlanningHubView({
   onNewScheduledItem,
   onEditScheduledItem,
   onOpenReconciliation,
+  onNewCardPurchase,
 }: PlanningHubViewProps) {
   const { isSharedGroup, bankAccounts, scheduledItems, hideValues, payScheduledItem, setActiveTab, showToast } = useApp();
-  const [section, setSection] = useState<HubSection>('schedules');
+  const [section, setSection] = useState<PlanningSection>(initialSection ?? 'schedules');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [payingId, setPayingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+    }
+  }, [initialSection]);
 
   const today = getTodayISO();
   const isGroup = isSharedGroup;
@@ -132,37 +147,57 @@ export function PlanningHubView({
         </span>
       </button>
 
-      {/* Sub-navigation Tabs */}
-      <div className="grid grid-cols-3 bg-slate-200/70 p-0.5 rounded-xl text-[11px] font-bold">
+      {/* Sub-navigation Pills (horizontally scrollable cleanly on 390px) */}
+      <div className="flex items-center gap-1 bg-slate-200/70 p-1 rounded-xl text-[11px] font-bold overflow-x-auto">
         <button
           type="button"
           onClick={() => setSection('schedules')}
-          className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+          className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
             section === 'schedules' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
           <Repeat className="w-3 h-3 text-emerald-600" />
-          <span className="truncate">Contas & Dívidas</span>
+          <span>Contas</span>
         </button>
         <button
           type="button"
           onClick={() => setSection('accounts')}
-          className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+          className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
             section === 'accounts' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
           <Landmark className="w-3 h-3 text-sky-600" />
-          <span className="truncate">Bancos ({bankAccounts.length})</span>
+          <span>Cartões ({bankAccounts.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('budget')}
+          className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
+            section === 'budget' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          <PieChart className="w-3 h-3 text-violet-600" />
+          <span>Orçamento</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('forecast')}
+          className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
+            section === 'forecast' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          <TrendingUp className="w-3 h-3 text-indigo-600" />
+          <span>Previsão 90d</span>
         </button>
         <button
           type="button"
           onClick={() => setSection('goals')}
-          className={`py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+          className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all ${
             section === 'goals' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
           <Target className="w-3 h-3 text-amber-600" />
-          <span className="truncate">Metas</span>
+          <span>Metas</span>
         </button>
       </div>
 
@@ -388,7 +423,7 @@ export function PlanningHubView({
                 Contas Bancárias e Cartões
               </h2>
               <p className="text-xs text-slate-500">
-                Identificados automaticamente na importação de extratos e faturas
+                Faturas por ciclo, parcelamento e conciliação automática
               </p>
             </div>
             <button
@@ -400,6 +435,11 @@ export function PlanningHubView({
               <span>Nova Conta</span>
             </button>
           </div>
+
+          <CreditCardsPanel
+            onNewAccount={onNewAccount}
+            onNewCardPurchase={onNewCardPurchase}
+          />
 
           <button
             type="button"
@@ -469,7 +509,13 @@ export function PlanningHubView({
         </div>
       )}
 
-      {/* SECTION 3: METAS */}
+      {/* SECTION 3: ORÇAMENTO POR CATEGORIA & 50-30-20 */}
+      {section === 'budget' && <CategoryBudgetPanel />}
+
+      {/* SECTION 4: PREVISÃO 30/60/90D & ASSINATURAS */}
+      {section === 'forecast' && <CashflowForecastPanel />}
+
+      {/* SECTION 5: METAS */}
       {section === 'goals' && (
         <GoalsView
           onNewGoal={onNewGoal}

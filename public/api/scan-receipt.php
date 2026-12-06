@@ -95,12 +95,14 @@ try {
         $detectedMime = 'image/png';
     } elseif (substr($decodedBytes, 0, 4) === 'RIFF' && substr($decodedBytes, 8, 4) === 'WEBP') {
         $detectedMime = 'image/webp';
+    } elseif (substr($decodedBytes, 0, 5) === '%PDF-') {
+        $detectedMime = 'application/pdf';
     }
     unset($decodedBytes);
 
     if ($detectedMime === null) {
         http_response_code(400);
-        echo json_encode(['error' => 'Formato de imagem inválido. Envie JPG, PNG ou WebP válido.']);
+        echo json_encode(['error' => 'Formato inválido. Envie JPG, PNG, WebP ou PDF válido.']);
         exit;
     }
     $mimeType = $detectedMime;
@@ -127,9 +129,9 @@ try {
     ));
 
     $prompt = <<<PROMPT
-Você é um agente especialista em leitura de notas fiscais, cupons fiscais brasileiros (NFC-e, SAT, Cupom Não Fiscal), comprovantes de cartão, comprovantes Pix e boletos do aplicativo FamiCash.
+Você é um agente especialista em leitura de notas fiscais, cupons fiscais brasileiros (NFC-e, SAT, Cupom Não Fiscal), comprovantes de cartão, comprovantes Pix bancários (incluindo arquivos PDF compartilhados de bancos como Nubank, Itaú, Inter, BB, Caixa e Bradesco) e boletos do aplicativo FamiCash.
 
-Analise a imagem enviada e extraia os dados financeiros com precisão:
+Analise o arquivo (imagem ou PDF) enviado e extraia os dados financeiros com precisão:
 1. "is_receipt": true se a imagem for um cupom fiscal, notinha, recibo, comprovante de pagamento/Pix ou conta/boleto; false se for uma foto aleatória sem relação financeira.
 2. "description": Nome curto e claro da despesa/receita em Português (ex.: "Supermercado Assaí", "Farmácia Drogasil", "Padaria Pão Quente", "Posto Ipiranga", "Conta de Energia"). Máximo 60 caracteres.
 3. "amount": Valor LÍQUIDO TOTAL efetivamente pago em reais (número decimal positivo, ex.: 142.85). Ignore subtotal antes de desconto e ignore troco. Se houver "Valor a Pagar" / "Total R$", use o valor final pago.

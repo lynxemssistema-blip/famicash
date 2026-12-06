@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Camera,
+  CreditCard,
   Download,
+  FileText,
   ImagePlus,
   Loader2,
   Lock,
@@ -17,10 +19,11 @@ import {
   X,
 } from 'lucide-react';
 import { useApp, type ReceiptEditAction } from '../context/AppContext';
+import { buildInstallmentTransactions, getInvoiceCycleForDate } from '../lib/creditCard';
 import { formatCurrency, formatMonthYear, getTodayISO, parseCurrencyInput } from '../lib/format';
 import { compressReceiptImage } from '../lib/imageCompress';
 import { computeExpenseSplits, type SplitMode } from '../lib/splits';
-import { scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
+import { isPdfReceiptFile, scanReceipt, type ReceiptScanResult } from '../services/receiptScanner';
 import type {
   BankAccount,
   Category,
@@ -65,6 +68,7 @@ export function QuickTransactionModal({
     getSpaceMembers,
     createCategoryForSpace,
     addTransaction,
+    addInstallmentTransactions,
     editTransaction,
     removeTransaction,
     getReceiptUrl,
@@ -84,6 +88,7 @@ export function QuickTransactionModal({
   const [newCategoryIcon, setNewCategoryIcon] = useState('flame');
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [bankAccountId, setBankAccountId] = useState<string>('');
+  const [installments, setInstallments] = useState<number>(1);
   const [date, setDate] = useState(getTodayISO());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -203,6 +208,7 @@ export function QuickTransactionModal({
     setScanPreviewUrl(null);
     setScanResult(null);
     setPendingReceiptDataUrl(null);
+    setInstallments(1);
     setExistingReceiptUrl(null);
     setLoadingExistingReceipt(false);
     setRemoveExistingReceipt(false);
@@ -296,9 +302,15 @@ export function QuickTransactionModal({
       setScanning(true);
       setScanResult(null);
       try {
-        const compressed = await compressReceiptImage(file);
-        setPendingReceiptDataUrl(compressed.previewDataUrl);
-        setScanPreviewUrl(compressed.previewDataUrl);
+        const isPdf = isPdfReceiptFile(file);
+        const compressed = isPdf ? undefined : await compressReceiptImage(file);
+        if (compressed) {
+          setPendingReceiptDataUrl(compressed.previewDataUrl);
+          setScanPreviewUrl(compressed.previewDataUrl);
+        } else {
+          setPendingReceiptDataUrl(null);
+          setScanPreviewUrl(null);
+        }
         setRemoveExistingReceipt(false);
 
         const { result } = await scanReceipt({
@@ -508,6 +520,24 @@ export function QuickTransactionModal({
         }));
       }
 
+      const selectedAccount = scopedAccounts.find((a) => a.id === bankAccountId) ?? null;
+      if (!isEditing && selectedAccount?.account_type === 'credit_card' && type === 'expense' && installments > 1) {
+        const installmentRows = buildInstallmentTransactions({
+          groupId: targetGroupId,
+          categoryId: categoryId || null,
+          bankAccountId: selectedAccount.id,
+          totalAmount: amount,
+          installments,
+          description: description.trim(),
+          firstDateIso: date,
+          paidByUserId: targetGroupId ? paidByUserId || user?.id || null : null,
+          source: scanResult ? 'receipt_ai' : 'app',
+        });
+        await addInstallmentTransactions(installmentRows);
+        onClose();
+        return;
+      }
+
       const payload = {
         group_id: targetGroupId,
         category_id: categoryId || null,
@@ -518,6 +548,7 @@ export function QuickTransactionModal({
         transaction_date: date,
         paid_by_user_id: targetGroupId ? paidByUserId || user?.id || null : null,
         split_mode: effectiveSplitMode,
+        source: scanResult ? ('receipt_ai' as const) : ('app' as const),
         splits: computedSplits,
       };
 
@@ -613,7 +644,7 @@ export function QuickTransactionModal({
         <input
           ref={galleryInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,application/pdf"
           onChange={onFileInputChange}
           className="hidden"
         />
@@ -666,7 +697,7 @@ export function QuickTransactionModal({
 
             {(pendingReceiptDataUrl || scanResult) && (
               <div className="bg-white rounded-xl border border-emerald-200/80 p-2.5 flex items-start gap-2.5">
-                {(pendingReceiptDataUrl || scanPreviewUrl) && (
+                {pendingReceiptDataUrl || scanPreviewUrl ? (
                   <button
                     type="button"
                     onClick={() => setLightboxOpen(true)}
@@ -682,6 +713,10 @@ export function QuickTransactionModal({
                       <Maximize2 className="w-3.5 h-3.5" />
                     </span>
                   </button>
+                ) : (
+                  <span className="w-11 h-12 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                    <FileText className="w-5 h-5" />
+                  </span>
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1106,28 +1141,78 @@ export function QuickTransactionModal({
           )}
 
           {scopedAccounts.length > 0 && (
-            <div>
-              <label htmlFor="quick-tx-account" className="block text-xs font-semibold text-slate-700 mb-1">
-                Conta / Cartão (opcional)
-              </label>
-              <select
-                id="quick-tx-account"
-                name="bankAccountId"
-                disabled={!canModify}
-                value={bankAccountId}
-                onChange={(e) => setBankAccountId(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white text-slate-700"
-              >
-                <option value="">Sem conta/cartão específico</option>
-                {scopedAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.nickname || acc.bank_name}
-                    {acc.account_number
-                      ? ` (${acc.account_type === 'credit_card' ? 'Final ' : ''}${acc.account_number})`
-                      : ''}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <div>
+                <label htmlFor="quick-tx-account" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Conta / Cartão (opcional)
+                </label>
+                <select
+                  id="quick-tx-account"
+                  name="bankAccountId"
+                  disabled={!canModify}
+                  value={bankAccountId}
+                  onChange={(e) => {
+                    setBankAccountId(e.target.value);
+                    setInstallments(1);
+                  }}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white text-slate-700"
+                >
+                  <option value="">Sem conta/cartão específico</option>
+                  {scopedAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.nickname || acc.bank_name}
+                      {acc.account_number
+                        ? ` (${acc.account_type === 'credit_card' ? 'Final ' : ''}${acc.account_number})`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {!isEditing &&
+                type === 'expense' &&
+                (() => {
+                  const selectedAcc = scopedAccounts.find((a) => a.id === bankAccountId);
+                  if (!selectedAcc || selectedAcc.account_type !== 'credit_card') return null;
+                  const parsedAmount = parseCurrencyInput(amountRaw);
+                  const firstCycle = getInvoiceCycleForDate(
+                    date,
+                    selectedAcc.closing_day,
+                    selectedAcc.due_day
+                  );
+                  return (
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="quick-tx-installments"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-950"
+                        >
+                          <CreditCard className="w-3.5 h-3.5 text-sky-600" />
+                          <span>Parcelas no Cartão</span>
+                        </label>
+                        <select
+                          id="quick-tx-installments"
+                          value={installments}
+                          onChange={(e) => setInstallments(Number(e.target.value) || 1)}
+                          className="px-2.5 py-1 rounded-lg border border-sky-200 bg-white text-xs font-bold text-sky-900"
+                        >
+                          <option value={1}>1x (à vista)</option>
+                          {[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
+                            <option key={n} value={n}>
+                              {n}x
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <p className="text-[10.5px] text-sky-800 leading-snug">
+                        1ª parcela entra na <strong>{firstCycle.label}</strong>
+                        {installments > 1 && parsedAmount > 0
+                          ? ` • ${installments}x de ${formatCurrency(parsedAmount / installments)}`
+                          : '.'}
+                      </p>
+                    </div>
+                  );
+                })()}
             </div>
           )}
 
