@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Eye,
   EyeOff,
   Pencil,
   ShieldAlert,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateMonthlySummary } from '../lib/finance';
-import { formatCurrency, parseCurrencyInput } from '../lib/format';
+import { formatDisplayCurrency, parseCurrencyInput } from '../lib/format';
 
 export function FinancialThermometer() {
   const {
@@ -25,6 +26,8 @@ export function FinancialThermometer() {
     user,
     canViewGroupBalance,
     isGroupAdmin,
+    hideValues,
+    toggleHideValues,
     updateGroupBudget,
     updateProfile,
     showToast,
@@ -52,46 +55,51 @@ export function FinancialThermometer() {
 
     return (
       <section
-        className={`rounded-3xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-lg transition-all ${
-          expanded ? 'p-5 space-y-4' : 'p-4'
+        className={`rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-md transition-all ${
+          expanded ? 'p-3.5 space-y-2.5' : 'p-3'
         }`}
       >
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
-          className="w-full flex items-center justify-between gap-3 text-left"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
-              <EyeOff className="w-4 h-4 text-amber-300" />
+        <div className="w-full flex items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+          >
+            <span className="w-7 h-7 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+              <EyeOff className="w-3.5 h-3.5 text-amber-300" />
             </span>
-            <p className="text-sm font-bold truncate">Saldo consolidado oculto</p>
-          </div>
+            <p className="text-xs font-bold truncate">Saldo consolidado oculto</p>
+          </button>
 
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold text-slate-200 shrink-0">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-slate-200 shrink-0"
+          >
             <span>{expanded ? 'Recolher' : 'Expandir'}</span>
-            {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </span>
-        </button>
+            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        </div>
 
         {expanded && (
           <>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-[11px] text-slate-300 leading-relaxed">
               O administrador de <strong>{workspace.group.name}</strong> restringiu a visualização do saldo total do grupo. Você continua vendo seus próprios lançamentos e as metas familiares.
             </p>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <div className="bg-white/10 rounded-2xl p-3">
-                <p className="text-[11px] text-slate-300">Suas receitas no grupo</p>
-                <p className="text-base font-bold tabular-nums text-emerald-300 mt-0.5">
-                  {formatCurrency(ownSummary.totalIncome)}
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <div className="bg-white/10 rounded-xl p-2.5">
+                <p className="text-[10px] text-slate-300">Suas receitas no grupo</p>
+                <p className="text-sm font-bold tabular-nums text-emerald-300 mt-0.5">
+                  {formatDisplayCurrency(ownSummary.totalIncome, hideValues)}
                 </p>
               </div>
-              <div className="bg-white/10 rounded-2xl p-3">
-                <p className="text-[11px] text-slate-300">Suas despesas no grupo</p>
-                <p className="text-base font-bold tabular-nums text-rose-300 mt-0.5">
-                  {formatCurrency(ownSummary.totalExpense)}
+              <div className="bg-white/10 rounded-xl p-2.5">
+                <p className="text-[10px] text-slate-300">Suas despesas no grupo</p>
+                <p className="text-sm font-bold tabular-nums text-rose-300 mt-0.5">
+                  {formatDisplayCurrency(ownSummary.totalExpense, hideValues)}
                 </p>
               </div>
             </div>
@@ -141,80 +149,104 @@ export function FinancialThermometer() {
 
   return (
     <section
-      className={`rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 text-white shadow-xl transition-all ${
-        expanded ? 'p-5 space-y-4' : 'p-4'
+      className={`rounded-2xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 text-white shadow-lg transition-all ${
+        expanded ? 'p-3.5 space-y-2.5' : 'p-3'
       }`}
     >
-      {/* Top Row: Collapsible Balance & Semáforo */}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="w-full flex items-center justify-between gap-3 text-left"
-      >
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-emerald-200/80">
-            {isGroup
-              ? 'Saldo Disponível da Família'
-              : workspace.type === 'group'
-              ? `Saldo Disponível — ${workspace.group.name}`
-              : 'Saldo Disponível (Individual)'}
-          </p>
-          <p
-            className={`font-extrabold tracking-tight tabular-nums font-display transition-all ${
-              expanded ? 'text-3xl mt-1' : 'text-xl mt-0.5'
-            } ${summary.balance < 0 ? 'text-rose-300' : 'text-white'}`}
+      {/* Top Row: Collapsible Balance & Privacy Eye + Semáforo */}
+      <div className="w-full flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+              className="text-[11px] font-medium text-emerald-200/85 truncate text-left"
+            >
+              {isGroup
+                ? 'Saldo Disponível da Família'
+                : workspace.type === 'group'
+                ? `Saldo Disponível — ${workspace.group.name}`
+                : 'Saldo Disponível (Individual)'}
+            </button>
+            <button
+              type="button"
+              onClick={toggleHideValues}
+              title={hideValues ? 'Mostrar saldos e valores' : 'Ocultar saldos e valores'}
+              aria-label={hideValues ? 'Mostrar saldos e valores' : 'Ocultar saldos e valores'}
+              className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-emerald-100 shrink-0 transition-colors"
+            >
+              {hideValues ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="text-left block w-full"
           >
-            {formatCurrency(summary.balance)}
-          </p>
+            <p
+              className={`font-extrabold tracking-tight tabular-nums font-display transition-all ${
+                expanded ? 'text-2xl mt-0.5' : 'text-lg mt-0.5'
+              } ${summary.balance < 0 && !hideValues ? 'text-rose-300' : 'text-white'}`}
+            >
+              {formatDisplayCurrency(summary.balance, hideValues)}
+            </p>
+          </button>
         </div>
 
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex flex-col items-end gap-1 shrink-0 text-right"
+        >
           <span
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold ${badgeConfig.bg}`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${badgeConfig.bg}`}
           >
-            <BadgeIcon className="w-3.5 h-3.5" />
+            <BadgeIcon className="w-3 h-3" />
             <span>{summary.trafficLightLabel}</span>
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-emerald-100">
-            <span>{expanded ? 'Recolher' : 'Expandir'}</span>
-            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-white/10 text-[9.5px] font-semibold text-emerald-100">
+            <span>{expanded ? 'Recolher' : 'Detalhes'}</span>
+            {expanded ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
           </span>
-        </div>
-      </button>
+        </button>
+      </div>
 
       {expanded && (
         <>
           {/* Income vs Expense */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-emerald-400/20 text-emerald-300 flex items-center justify-center shrink-0">
-                <ArrowUpRight className="w-4 h-4" />
+          <div className="grid grid-cols-2 gap-2">
+            <div className="bg-white/10 backdrop-blur-xs rounded-xl p-2 flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-emerald-400/20 text-emerald-300 flex items-center justify-center shrink-0">
+                <ArrowUpRight className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-[11px] text-emerald-100/75">Receitas</p>
-                <p className="text-sm font-bold tabular-nums truncate">
-                  {formatCurrency(summary.totalIncome)}
+                <p className="text-[10px] text-emerald-100/75">Receitas</p>
+                <p className="text-xs font-bold tabular-nums truncate">
+                  {formatDisplayCurrency(summary.totalIncome, hideValues)}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-rose-400/20 text-rose-300 flex items-center justify-center shrink-0">
-                <ArrowDownRight className="w-4 h-4" />
+            <div className="bg-white/10 backdrop-blur-xs rounded-xl p-2 flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-rose-400/20 text-rose-300 flex items-center justify-center shrink-0">
+                <ArrowDownRight className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-[11px] text-emerald-100/75">Despesas</p>
-                <p className="text-sm font-bold tabular-nums truncate">
-                  {formatCurrency(summary.totalExpense)}
+                <p className="text-[10px] text-emerald-100/75">Despesas</p>
+                <p className="text-xs font-bold tabular-nums truncate">
+                  {formatDisplayCurrency(summary.totalExpense, hideValues)}
                 </p>
               </div>
             </div>
           </div>
 
           {/* Termômetro Progress Bar */}
-          <div className="bg-black/20 rounded-2xl p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="bg-black/20 rounded-xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="text-emerald-100/90 font-medium">
                 Termômetro da Realidade ({summary.usagePercent.toFixed(0)}%)
               </span>
@@ -225,7 +257,7 @@ export function FinancialThermometer() {
                     setBudgetInput(currentLimit > 0 ? String(currentLimit).replace('.', ',') : '');
                     setEditingBudget(true);
                   }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 hover:text-white"
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 hover:text-white"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>{currentLimit > 0 ? 'Ajustar teto' : 'Definir teto'}</span>
@@ -234,21 +266,21 @@ export function FinancialThermometer() {
             </div>
 
             {editingBudget ? (
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center gap-2 pt-0.5">
                 <input
                   type="text"
                   inputMode="decimal"
                   value={budgetInput}
                   onChange={(e) => setBudgetInput(e.target.value)}
                   placeholder="Ex.: 6500,00"
-                  className="flex-1 px-3 py-1.5 rounded-xl bg-white/15 border border-white/25 text-white text-xs placeholder:text-white/50 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  className="flex-1 px-2.5 py-1 rounded-lg bg-white/15 border border-white/25 text-white text-xs placeholder:text-white/50 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                 />
                 <button
                   type="button"
                   onClick={handleSaveBudget}
                   disabled={savingBudget}
                   aria-label="Salvar teto mensal"
-                  className="p-2 rounded-xl bg-emerald-500 text-white hover:bg-emerald-400"
+                  className="p-1.5 rounded-lg bg-emerald-500 text-white hover:bg-emerald-400"
                 >
                   <Check className="w-3.5 h-3.5" />
                 </button>
@@ -256,23 +288,23 @@ export function FinancialThermometer() {
                   type="button"
                   onClick={() => setEditingBudget(false)}
                   aria-label="Cancelar"
-                  className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20"
+                  className="p-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             ) : (
               <>
-                <div className="w-full h-2.5 bg-white/15 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-white/15 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${badgeConfig.bar}`}
                     style={{ width: `${summary.clampedPercent}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-emerald-100/75">
+                <div className="flex items-center justify-between text-[10px] text-emerald-100/75">
                   <span>
                     {summary.referenceType === 'budget'
-                      ? `Gasto ${formatCurrency(summary.totalExpense)} de ${formatCurrency(summary.referenceBase)}`
+                      ? `Gasto ${formatDisplayCurrency(summary.totalExpense, hideValues)} de ${formatDisplayCurrency(summary.referenceBase, hideValues)}`
                       : summary.referenceType === 'income'
                       ? `Comprometido ${summary.usagePercent.toFixed(0)}% das receitas`
                       : 'Sem receitas ou teto definido neste mês'}

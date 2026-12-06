@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { calculateGoalProgress, calculateMonthlySummary, filterTransactionsByMonth } from '../lib/finance';
-import { formatCurrency, formatDateBR, getCurrentMonthPeriod, parseCurrencyInput } from '../lib/format';
+import {
+  formatCurrency,
+  formatDateBR,
+  formatDisplayCurrency,
+  getCurrentMonthPeriod,
+  HIDDEN_CURRENCY_MASK,
+  parseCurrencyInput,
+} from '../lib/format';
 import { DEMO_USERS, demoService, resetDemoData } from '../services/demoService';
 import { normalizeReceiptResult } from '../services/receiptScanner';
 import type { Category, Transaction } from '../types/database';
@@ -9,6 +16,8 @@ describe('Formatação PT-BR e Parse de Moeda/Data', () => {
   it('formata valores em Real (BRL) corretamente', () => {
     const formatted = formatCurrency(1234.56).replace(/\u00a0/g, ' ');
     expect(formatted).toBe('R$ 1.234,56');
+    expect(formatDisplayCurrency(1234.56, false).replace(/\u00a0/g, ' ')).toBe('R$ 1.234,56');
+    expect(formatDisplayCurrency(1234.56, true)).toBe(HIDDEN_CURRENCY_MASK);
   });
 
   it('converte entradas numéricas brasileiras e decimais', () => {

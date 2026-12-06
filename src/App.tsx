@@ -347,10 +347,10 @@ function AppShell() {
   }
 
   return (
-    <div className="min-h-dvh max-w-md mx-auto bg-slate-50 relative pb-24 shadow-xl shadow-slate-200/70">
+    <div className="min-h-dvh max-w-md mx-auto bg-slate-50 relative pb-20 shadow-xl shadow-slate-200/70">
       <Header onOpenSwitcher={() => setSwitcherOpen(true)} />
 
-      <main className="px-4 py-4">
+      <main className="px-3 py-2.5">
         {activeTab === 'home' && (
           <DashboardView
             onOpenQuickAdd={openNewTx}

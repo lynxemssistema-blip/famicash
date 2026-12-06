@@ -60,7 +60,7 @@ export function QuickTransactionModal({
   const [destination, setDestination] = useState<'personal' | 'group'>('personal');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [alsoShare, setAlsoShare] = useState(false);
-  const [shareGroupId, setShareGroupId] = useState<string>('');
+  const [shareGroupIds, setShareGroupIds] = useState<string[]>([]);
   const [type, setType] = useState<TransactionType>('expense');
   const [amountRaw, setAmountRaw] = useState('');
   const [description, setDescription] = useState('');
@@ -122,7 +122,7 @@ export function QuickTransactionModal({
       const firstGroupId =
         workspace.type === 'group' ? workspace.group.id : groups[0]?.group.id ?? '';
       setSelectedGroupId(firstGroupId);
-      setShareGroupId(sharedGroups[0]?.group.id ?? '');
+      setShareGroupIds(sharedGroups[0]?.group.id ? [sharedGroups[0].group.id] : []);
       setAlsoShare(false);
       setType('expense');
       setAmountRaw('');
@@ -287,6 +287,12 @@ export function QuickTransactionModal({
     }
   }, [open, filteredCategories, categoryId]);
 
+  function toggleShareGroup(groupId: string) {
+    setShareGroupIds((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
+    );
+  }
+
   if (!open) return null;
 
   async function handleSubmit(e: FormEvent) {
@@ -345,9 +351,16 @@ export function QuickTransactionModal({
         }
         await editTransaction(editingTransaction.id, payload, receiptChange);
       } else {
-        const mirrorGroupId =
-          destination === 'personal' && alsoShare && shareGroupId ? shareGroupId : null;
-        await addTransaction(payload, mirrorGroupId, pendingReceiptDataUrl);
+        if (destination === 'personal' && alsoShare && shareGroupIds.length === 0) {
+          const msg = 'Selecione ao menos um grupo para refletir o lançamento.';
+          setSubmitError(msg);
+          showToast(msg, 'error');
+          setSubmitting(false);
+          return;
+        }
+        const mirrorGroupIds =
+          destination === 'personal' && alsoShare ? shareGroupIds : [];
+        await addTransaction(payload, mirrorGroupIds, pendingReceiptDataUrl);
       }
       onClose();
     } catch (err) {
@@ -379,22 +392,22 @@ export function QuickTransactionModal({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs">
       <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
         {/* 1. Sticky Header */}
-        <div className="shrink-0 flex items-center justify-between px-5 pt-4 pb-3 border-b border-slate-100">
-          <h2 className="text-base font-bold text-slate-900">
+        <div className="shrink-0 flex items-center justify-between px-4 pt-3 pb-2.5 border-b border-slate-100">
+          <h2 className="text-sm font-bold text-slate-900">
             {isEditing ? 'Detalhes do Lançamento' : 'Lançamento Rápido'}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar lançamento"
-            className="p-2 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800"
+            className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:text-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* 2. Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {!canModify && (
             <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3.5 py-2.5">
               Apenas o autor do lançamento ou o administrador do grupo pode editar ou excluir este registro.
@@ -661,18 +674,18 @@ export function QuickTransactionModal({
           </div>
         )}
 
-        <form id="quick-tx-form" onSubmit={handleSubmit} className="space-y-4">
+        <form id="quick-tx-form" onSubmit={handleSubmit} className="space-y-3">
           {/* 1. Destination: Individual vs Família */}
           {!isEditing && (
-            <div className="space-y-2">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="space-y-1.5">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Onde registrar?
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setDestination('personal')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                     destination === 'personal'
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
                       : 'border-slate-200 text-slate-600'
@@ -686,7 +699,7 @@ export function QuickTransactionModal({
                   type="button"
                   disabled={groups.length === 0}
                   onClick={() => setDestination('group')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-40 ${
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-40 ${
                     destination === 'group'
                       ? 'border-sky-600 bg-sky-50 text-sky-800'
                       : 'border-slate-200 text-slate-600'
@@ -701,7 +714,7 @@ export function QuickTransactionModal({
                 <select
                   value={selectedGroupId}
                   onChange={(e) => setSelectedGroupId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50"
                 >
                   {personalAccounts.map(({ group }) => (
                     <option key={group.id} value={group.id}>
@@ -717,43 +730,94 @@ export function QuickTransactionModal({
               )}
 
               {destination === 'personal' && sharedGroups.length > 0 && (
-                <label className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2.5 cursor-pointer">
+                <label className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 cursor-pointer">
                   <span className="flex items-center gap-2 text-xs font-medium text-slate-700">
                     <Share2 className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Também refletir no grupo compartilhado</span>
+                    <span>
+                      {sharedGroups.length > 1
+                        ? 'Também refletir nos grupos'
+                        : 'Também refletir no grupo compartilhado'}
+                    </span>
                   </span>
                   <input
                     type="checkbox"
                     checked={alsoShare}
-                    onChange={(e) => setAlsoShare(e.target.checked)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAlsoShare(checked);
+                      if (checked && shareGroupIds.length === 0 && sharedGroups[0]?.group.id) {
+                        setShareGroupIds([sharedGroups[0].group.id]);
+                      }
+                    }}
                     className="w-4 h-4 accent-emerald-600 rounded"
                   />
                 </label>
               )}
 
-              {destination === 'personal' && alsoShare && sharedGroups.length > 1 && (
-                <select
-                  value={shareGroupId}
-                  onChange={(e) => setShareGroupId(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-                >
-                  {sharedGroups.map(({ group }) => (
-                    <option key={group.id} value={group.id}>
-                      Compartilhar em: {group.name}
-                    </option>
-                  ))}
-                </select>
+              {destination === 'personal' && alsoShare && sharedGroups.length > 0 && (
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="text-[10px] font-bold text-slate-500">
+                      Selecione os grupos ({shareGroupIds.length} selecionado
+                      {shareGroupIds.length === 1 ? '' : 's'})
+                    </span>
+                    {sharedGroups.length > 1 && (
+                      <div className="flex items-center gap-2 text-[10px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setShareGroupIds(sharedGroups.map((g) => g.group.id))}
+                          className="text-emerald-700 hover:underline"
+                        >
+                          Todos
+                        </button>
+                        {shareGroupIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShareGroupIds([])}
+                            className="text-slate-500 hover:underline"
+                          >
+                            Limpar
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="max-h-32 overflow-y-auto space-y-1">
+                    {sharedGroups.map(({ group }) => {
+                      const checked = shareGroupIds.includes(group.id);
+                      return (
+                        <label
+                          key={group.id}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-emerald-500 bg-emerald-50/80 text-emerald-950 font-semibold'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          <span className="truncate">{group.name}</span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleShareGroup(group.id)}
+                            className="w-4 h-4 accent-emerald-600 rounded shrink-0"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
           )}
 
           {/* 2. Type: Despesa vs Receita */}
-          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
+          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
             <button
               type="button"
               disabled={!canModify}
               onClick={() => setType('expense')}
-              className={`py-2.5 rounded-xl transition-all ${
+              className={`py-2 rounded-lg transition-all ${
                 type === 'expense'
                   ? 'bg-rose-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-700'
@@ -765,7 +829,7 @@ export function QuickTransactionModal({
               type="button"
               disabled={!canModify}
               onClick={() => setType('income')}
-              className={`py-2.5 rounded-xl transition-all ${
+              className={`py-2 rounded-lg transition-all ${
                 type === 'income'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-700'
@@ -776,8 +840,8 @@ export function QuickTransactionModal({
           </div>
 
           {/* 3. Value (numeric keypad) */}
-          <div className="bg-slate-50 rounded-2xl border border-slate-200 px-4 py-3">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="bg-slate-50 rounded-xl border border-slate-200 px-3 py-2">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Valor
             </label>
             <div className="flex items-baseline gap-2 mt-1">

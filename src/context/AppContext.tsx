@@ -83,6 +83,34 @@ const WORKSPACE_STORAGE_KEY = 'famicash_active_workspace';
 const PENDING_INVITE_KEY = 'famicash_pending_invite';
 const PENDING_REF_KEY = 'famicash_campaign_ref';
 const SPACE_CHOSEN_KEY = 'famicash_space_chosen_user';
+const HIDE_VALUES_STORAGE_PREFIX = 'famicash_hide_values_v1';
+
+function readHideValuesPreference(userId?: string | null): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (userId) {
+      const userVal = window.localStorage.getItem(`${HIDE_VALUES_STORAGE_PREFIX}:${userId}`);
+      if (userVal === '1') return true;
+      if (userVal === '0') return false;
+    }
+    return window.localStorage.getItem(`${HIDE_VALUES_STORAGE_PREFIX}:last`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeHideValuesPreference(hidden: boolean, userId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  const serialized = hidden ? '1' : '0';
+  try {
+    window.localStorage.setItem(`${HIDE_VALUES_STORAGE_PREFIX}:last`, serialized);
+    if (userId) {
+      window.localStorage.setItem(`${HIDE_VALUES_STORAGE_PREFIX}:${userId}`, serialized);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AppContextValue {
   mode: AppMode;
@@ -120,6 +148,7 @@ interface AppContextValue {
   activeGroupMaxMembers: number;
   mustChangePassword: boolean;
   canViewGroupBalance: boolean;
+  hideValues: boolean;
   allProfiles: Profile[];
   auditLogs: AuditLog[];
 
@@ -131,6 +160,7 @@ interface AppContextValue {
   changeMonth: (delta: number) => void;
   clearToast: () => void;
   showToast: (text: string, type?: ToastMessage['type']) => void;
+  toggleHideValues: () => void;
   clearPendingInvite: () => void;
 
   // Auth & Demo controls
@@ -175,7 +205,7 @@ interface AppContextValue {
   restoreDefaultCategory: (categoryId: string) => Promise<void>;
   addTransaction: (
     input: TransactionInput,
-    alsoShareGroupId?: string | null,
+    alsoShareGroupIds?: string | string[] | null,
     receiptDataUrl?: string | null
   ) => Promise<Transaction>;
   editTransaction: (
@@ -297,6 +327,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(readInviteFromUrl);
   const [needsWorkspaceSelection, setNeedsWorkspaceSelection] = useState(false);
+  const [hideValues, setHideValues] = useState<boolean>(() => readHideValuesPreference(null));
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const lastLoadedUserIdRef = useRef<string | null>(null);
   const workspaceFetchSeqRef = useRef(0);
@@ -312,6 +343,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearToast = useCallback(() => setToast(null), []);
+
+  useEffect(() => {
+    setHideValues(readHideValuesPreference(user?.id ?? null));
+  }, [user?.id]);
+
+  const toggleHideValues = useCallback(() => {
+    setHideValues((prev) => {
+      const next = !prev;
+      writeHideValuesPreference(next, user?.id ?? null);
+      return next;
+    });
+  }, [user?.id]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1175,10 +1218,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const addTransaction = useCallback(
     async (
       input: TransactionInput,
-      alsoShareGroupId?: string | null,
+      alsoShareGroupIds?: string | string[] | null,
       receiptDataUrl?: string | null
     ) => {
       if (!user) throw new Error('Usuário não autenticado.');
+
+      const shareIds = Array.from(
+        new Set(
+          (Array.isArray(alsoShareGroupIds)
+            ? alsoShareGroupIds
+            : alsoShareGroupIds
+            ? [alsoShareGroupIds]
+            : []
+          ).filter((id) => Boolean(id) && id !== input.group_id)
+        )
+      );
 
       let primaryReceiptPath: string | null = input.receipt_path ?? null;
       let receiptUploadFailed = false;
@@ -1198,23 +1252,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         receipt_path: primaryReceiptPath,
       });
 
-      if (alsoShareGroupId && input.group_id === null) {
-        let mirrorReceiptPath: string | null = null;
-        if (receiptDataUrl) {
-          try {
-            mirrorReceiptPath = await uploadReceiptWithRetry(() =>
-              service.uploadTransactionReceipt(user.id, alsoShareGroupId, receiptDataUrl)
-            );
-          } catch {
-            mirrorReceiptPath = null;
-            receiptUploadFailed = true;
+      if (shareIds.length > 0 && input.group_id === null) {
+        for (const targetMirrorGroupId of shareIds) {
+          let mirrorReceiptPath: string | null = null;
+          if (receiptDataUrl) {
+            try {
+              mirrorReceiptPath = await uploadReceiptWithRetry(() =>
+                service.uploadTransactionReceipt(user.id, targetMirrorGroupId, receiptDataUrl)
+              );
+            } catch {
+              mirrorReceiptPath = null;
+              receiptUploadFailed = true;
+            }
           }
+          await service.createTransaction(user.id, {
+            ...input,
+            group_id: targetMirrorGroupId,
+            receipt_path: mirrorReceiptPath,
+          });
         }
-        await service.createTransaction(user.id, {
-          ...input,
-          group_id: alsoShareGroupId,
-          receipt_path: mirrorReceiptPath,
-        });
       }
 
       const [yearStr, monthStr] = input.transaction_date.slice(0, 10).split('-');
@@ -1242,6 +1298,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await refreshWorkspaceData();
       }
 
+      const groupsLabel =
+        shareIds.length === 1 ? 'e 1 grupo' : `e ${shareIds.length} grupos`;
+
       if (receiptUploadFailed) {
         showToast(
           movedMonth
@@ -1252,14 +1311,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (movedMonth) {
         const monthLabel = formatMonthYear(txYear, txMonth);
         showToast(
-          alsoShareGroupId
-            ? `Lançamento salvo em ${monthLabel} (Individual e grupo)!`
+          shareIds.length > 0
+            ? `Lançamento salvo em ${monthLabel} (Individual ${groupsLabel})!`
             : `Lançamento salvo em ${monthLabel}!`
         );
       } else {
         showToast(
-          alsoShareGroupId
-            ? 'Lançamento salvo no Individual e compartilhado no grupo!'
+          shareIds.length > 0
+            ? `Lançamento salvo no Individual e compartilhado em ${
+                shareIds.length === 1 ? '1 grupo' : `${shareIds.length} grupos`
+              }!`
             : 'Lançamento registrado com sucesso!'
         );
       }
@@ -1739,6 +1800,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activeGroupMaxMembers,
     mustChangePassword,
     canViewGroupBalance,
+    hideValues,
     allProfiles,
     auditLogs,
     setActiveTab,
@@ -1749,6 +1811,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     changeMonth,
     clearToast,
     showToast,
+    toggleHideValues,
     clearPendingInvite,
     enterDemoMode,
     exitToAuth,

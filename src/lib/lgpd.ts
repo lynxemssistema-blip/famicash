@@ -11,7 +11,7 @@ import type {
 } from '../types/database';
 
 export const LEGAL_TERMS_VERSION = '2026-12-05';
-export const DPO_CONTACT_EMAIL = 'contato@lynxems.com.br';
+export const DPO_CONTACT_EMAIL = 'suporte@lynxems.com.br';
 export const CONTROLLER_NAME = 'FamiCash / Sistema Lynx EMS';
 
 export interface LgpdDataExportPayload {

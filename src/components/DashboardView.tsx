@@ -14,7 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatCurrency, formatDateBR, getTodayISO } from '../lib/format';
+import { formatCurrency, formatDateBR, formatDisplayCurrency, getTodayISO } from '../lib/format';
 import {
   getGroupPlanTierLabel,
   GROUP_ANNUAL_DISCOUNT_PERCENT,
@@ -62,6 +62,7 @@ export function DashboardView({
     isPersonalPro,
     isSuperAdmin,
     activeGroupMaxMembers,
+    hideValues,
     payScheduledItem,
     setActiveTab,
     isLoadingData,
@@ -97,7 +98,7 @@ export function DashboardView({
   }
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-2.5">
       <FinancialThermometer />
 
       {/* Compact Quick Actions Grid */}
@@ -204,36 +205,36 @@ export function DashboardView({
 
       {/* Upcoming Financings, Debt Installments & Recurring Bills */}
       {upcomingSchedules.length > 0 && (
-        <section className="bg-white rounded-3xl border border-slate-100 p-4 space-y-2.5 shadow-xs">
+        <section className="bg-white rounded-2xl border border-slate-100 p-3 space-y-2 shadow-xs">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
-              <CalendarClock className="w-4 h-4 text-amber-600" />
-              <h2 className="text-sm font-bold text-slate-900">
+              <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
+              <h2 className="text-xs font-bold text-slate-900">
                 Vencimentos e Parcelas
               </h2>
             </div>
             <button
               type="button"
               onClick={() => setActiveTab('goals')}
-              className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
             >
               <span>Ver planos</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {upcomingSchedules.map((item) => {
               const isOverdue = item.next_due_date < today;
               return (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-100 text-xs"
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-bold text-slate-900 truncate">{item.title}</p>
+                    <p className="font-bold text-slate-900 truncate text-xs">{item.title}</p>
                     <p
-                      className={`text-[11px] ${
+                      className={`text-[10px] ${
                         isOverdue ? 'text-rose-600 font-semibold' : 'text-slate-500'
                       }`}
                     >
@@ -244,13 +245,13 @@ export function DashboardView({
                         : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <span
-                      className={`font-bold tabular-nums ${
+                      className={`font-bold tabular-nums text-xs ${
                         item.type === 'income' ? 'text-emerald-600' : 'text-rose-600'
                       }`}
                     >
-                      {formatCurrency(item.amount)}
+                      {formatDisplayCurrency(item.amount, hideValues)}
                     </span>
                     <button
                       type="button"
@@ -276,18 +277,18 @@ export function DashboardView({
       />
 
       {/* Recent Transactions Feed */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
+      <section className="space-y-1.5">
+        <div className="flex items-center justify-between px-0.5">
           <div className="flex items-center gap-1.5">
-            <ReceiptText className="w-4 h-4 text-emerald-600" />
-            <h2 className="text-sm font-bold text-slate-900">
+            <ReceiptText className="w-3.5 h-3.5 text-emerald-600" />
+            <h2 className="text-xs font-bold text-slate-900">
               {isGroup ? 'Feed da Família' : 'Lançamentos Recentes'}
             </h2>
           </div>
           <button
             type="button"
             onClick={() => setActiveTab('ledger')}
-            className="inline-flex items-center gap-0.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
           >
             <span>Extrato completo</span>
             <ChevronRight className="w-3.5 h-3.5" />
@@ -295,27 +296,27 @@ export function DashboardView({
         </div>
 
         {isLoadingData ? (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-16 rounded-2xl bg-white border border-slate-100 animate-pulse" />
+              <div key={i} className="h-12 rounded-xl bg-white border border-slate-100 animate-pulse" />
             ))}
           </div>
         ) : recentTransactions.length === 0 ? (
-          <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-6 text-center space-y-3">
-            <p className="text-xs text-slate-500">
+          <div className="bg-white border border-dashed border-slate-200 rounded-xl p-4 text-center space-y-2">
+            <p className="text-[11px] text-slate-500">
               Nenhum lançamento neste mês para este espaço financeiro.
             </p>
             <button
               type="button"
               onClick={onOpenQuickAdd}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span>Fazer primeiro lançamento</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {recentTransactions.map((tx) => (
               <TransactionFeedItem
                 key={tx.id}
@@ -330,11 +331,11 @@ export function DashboardView({
       </section>
 
       {/* Main Page Subscription Hiring / Management Card (Identical options for Free and Paid) */}
-      <section className="rounded-3xl bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white p-4 shadow-md space-y-3">
+      <section className="rounded-2xl bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white p-3 shadow-sm space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold">
-              <Crown className="w-3 h-3 text-amber-300" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[9.5px] font-bold">
+              <Crown className="w-2.5 h-2.5 text-amber-300" />
               {isSuperAdmin
                 ? 'FamiCash Super Admin'
                 : isPersonalPro
@@ -343,7 +344,7 @@ export function DashboardView({
                 ? 'Pro Ativo no Grupo'
                 : 'Versão Grátis ativa • Planos & Pacotes'}
             </span>
-            <h2 className="text-sm font-extrabold mt-1.5">
+            <h2 className="text-xs font-extrabold mt-1">
               {isGroup && workspace.type === 'group'
                 ? `${getGroupPlanTierLabel(workspace.group.plan_tier)} • Até ${activeGroupMaxMembers} pessoas`
                 : 'Assinaturas Individuais e Pacotes de Grupo (2 a 50 pessoas)'}
@@ -357,24 +358,24 @@ export function DashboardView({
                 isGroup && workspace.type === 'group' ? workspace.group.id : null
               )
             }
-            className="text-[11px] font-bold text-amber-200 hover:text-amber-100 shrink-0"
+            className="text-[10px] font-bold text-amber-200 hover:text-amber-100 shrink-0"
           >
             Ver opções
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={() => onOpenSubscription('pro_monthly')}
-            className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-2.5 text-left transition-all"
+            className="rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 p-2 text-left transition-all"
           >
-            <span className="text-[10px] font-semibold text-emerald-200 block">Pro Mensal</span>
-            <span className="text-xs sm:text-sm font-extrabold text-white tabular-nums">
+            <span className="text-[9.5px] font-semibold text-emerald-200 block">Pro Mensal</span>
+            <span className="text-xs font-extrabold text-white tabular-nums">
               {formatCurrency(PRO_MONTHLY_PRICE)}
-              <span className="text-[9px] font-normal text-slate-300">/mês</span>
+              <span className="text-[8.5px] font-normal text-slate-300">/mês</span>
             </span>
-            <span className="text-[10px] text-emerald-300 font-bold block mt-0.5 truncate">
+            <span className="text-[9.5px] text-emerald-300 font-bold block mt-0.5 truncate">
               Individual &rarr;
             </span>
           </button>
@@ -382,16 +383,16 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onOpenSubscription('pro_yearly')}
-            className="rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 p-2.5 text-left transition-all shadow-sm"
+            className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 p-2 text-left transition-all shadow-sm"
           >
-            <span className="inline-block px-1.5 py-0.5 rounded bg-slate-950 text-emerald-300 text-[9px] font-extrabold uppercase">
+            <span className="inline-block px-1 py-0.5 rounded bg-slate-950 text-emerald-300 text-[8.5px] font-extrabold uppercase">
               40% OFF
             </span>
-            <span className="text-xs sm:text-sm font-extrabold tabular-nums block mt-0.5">
+            <span className="text-xs font-extrabold tabular-nums block mt-0.5">
               {formatCurrency(PRO_YEARLY_PRICE)}
-              <span className="text-[9px] font-bold">/ano</span>
+              <span className="text-[8.5px] font-bold">/ano</span>
             </span>
-            <span className="text-[10px] font-bold block truncate">
+            <span className="text-[9.5px] font-bold block truncate">
               {formatCurrency(PRO_YEARLY_MONTHLY_EQUIV)}/mês &rarr;
             </span>
           </button>
@@ -404,16 +405,16 @@ export function DashboardView({
                 isGroup && workspace.type === 'group' ? workspace.group.id : null
               )
             }
-            className="rounded-2xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-50 p-2.5 text-left transition-all"
+            className="rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-50 p-2 text-left transition-all"
           >
-            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-200">
-              <Users className="w-3 h-3 shrink-0" />
+            <span className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold text-amber-200">
+              <Users className="w-2.5 h-2.5 shrink-0" />
               <span>Grupos</span>
             </span>
-            <span className="text-xs font-extrabold block mt-0.5 leading-tight">
+            <span className="text-[11px] font-extrabold block mt-0.5 leading-tight">
               2 a 50 pessoas
             </span>
-            <span className="text-[10px] text-amber-200 font-bold block mt-0.5 truncate">
+            <span className="text-[9.5px] text-amber-200 font-bold block mt-0.5 truncate">
               {GROUP_ANNUAL_DISCOUNT_PERCENT}% OFF anual &rarr;
             </span>
           </button>

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, Pencil, Plus, Target, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateGoalProgress } from '../lib/finance';
-import { formatCurrency, formatDateBR } from '../lib/format';
+import { formatDateBR, formatDisplayCurrency } from '../lib/format';
 import type { GoalWithContributions } from '../types/database';
 import { Avatar } from './Avatar';
 
@@ -13,7 +13,7 @@ interface GoalsViewProps {
 }
 
 export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProps) {
-  const { isSharedGroup, goals, isGroupAdmin, removeGoal, showToast } = useApp();
+  const { isSharedGroup, goals, isGroupAdmin, hideValues, removeGoal, showToast } = useApp();
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const isGroup = isSharedGroup;
@@ -82,7 +82,7 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
           )}
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {goals.map((goal) => {
             const progress = calculateGoalProgress(goal);
             const isExpanded = expandedId === goal.id;
@@ -90,7 +90,7 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
             return (
               <div
                 key={goal.id}
-                className="bg-white rounded-3xl border border-slate-100 shadow-xs p-4 space-y-3"
+                className="bg-white rounded-2xl border border-slate-100 shadow-xs p-3 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -142,19 +142,23 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
                   </div>
                   <div className="flex items-center justify-between text-xs tabular-nums">
                     <span>
-                      <strong className="text-slate-900">{formatCurrency(goal.current_amount)}</strong>{' '}
-                      <span className="text-slate-400">de {formatCurrency(goal.target_amount)}</span>
+                      <strong className="text-slate-900">
+                        {formatDisplayCurrency(goal.current_amount, hideValues)}
+                      </strong>{' '}
+                      <span className="text-slate-400">
+                        de {formatDisplayCurrency(goal.target_amount, hideValues)}
+                      </span>
                     </span>
                     <span className="font-bold text-slate-700">{progress.percent.toFixed(0)}%</span>
                   </div>
                 </div>
 
                 {/* Actions Footer */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setExpandedId(isExpanded ? null : goal.id)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
                   >
                     <span>
                       {goal.contributions.length}{' '}
@@ -171,7 +175,7 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
                     <button
                       type="button"
                       onClick={() => onContribute(goal)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
                     >
                       Contribuir
                     </button>
@@ -180,9 +184,9 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
 
                 {/* Contribution history */}
                 {isExpanded && (
-                  <div className="bg-slate-50 rounded-2xl p-3 space-y-2">
+                  <div className="bg-slate-50 rounded-xl p-2.5 space-y-1.5">
                     {goal.contributions.length === 0 ? (
-                      <p className="text-xs text-slate-500 text-center py-1">
+                      <p className="text-[11px] text-slate-500 text-center py-1">
                         Nenhuma contribuição registrada ainda.
                       </p>
                     ) : (
@@ -191,7 +195,7 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
                         return (
                           <div
                             key={c.id}
-                            className="flex items-center justify-between text-xs"
+                            className="flex items-center justify-between text-[11px]"
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <Avatar
@@ -203,7 +207,9 @@ export function GoalsView({ onNewGoal, onEditGoal, onContribute }: GoalsViewProp
                               <span className="text-slate-400">• {formatDateBR(c.created_at)}</span>
                             </div>
                             <span className="font-bold text-emerald-600 tabular-nums shrink-0">
-                              + {formatCurrency(c.amount)}
+                              {hideValues
+                                ? formatDisplayCurrency(c.amount, true)
+                                : `+ ${formatDisplayCurrency(c.amount, false)}`}
                             </span>
                           </div>
                         );

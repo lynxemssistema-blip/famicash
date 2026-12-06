@@ -18,9 +18,15 @@ const MONTHS_PT_BR = [
   'Dezembro',
 ];
 
+export const HIDDEN_CURRENCY_MASK = 'R$ •••••';
+
 export function formatCurrency(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
   return CURRENCY_FORMATTER.format(safe);
+}
+
+export function formatDisplayCurrency(value: number, hideValues = false): string {
+  return hideValues ? HIDDEN_CURRENCY_MASK : formatCurrency(value);
 }
 
 /**
