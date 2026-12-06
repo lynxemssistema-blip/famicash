@@ -1303,12 +1303,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [user, mode, profile?.phone]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || !profile) {
       setWhatsappLinked(false);
       return;
     }
     void refreshWhatsAppLinkBadge();
-  }, [user, mode, refreshWhatsAppLinkBadge]);
+  }, [user, profile, mode, refreshWhatsAppLinkBadge]);
 
   const groupSplitSummary = useMemo(
     () =>

@@ -316,8 +316,24 @@ function mapScheduledItemRow(row: Record<string, unknown>): ScheduledItem {
 export const supabaseService: DataService = {
   async getCurrentUser(): Promise<AuthUser | null> {
     const client = requireClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData.session) return null;
     const { data, error } = await client.auth.getUser();
-    if (error || !data.user) return null;
+    if (error || !data.user) {
+      const status = typeof error?.status === 'number' ? error.status : 0;
+      const msg = (error?.message ?? '').toLowerCase();
+      const isInvalidAuth =
+        status === 400 ||
+        status === 401 ||
+        status === 403 ||
+        msg.includes('user from sub claim') ||
+        msg.includes('session_not_found') ||
+        msg.includes('invalid jwt');
+      if (isInvalidAuth) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      }
+      return null;
+    }
     return { id: data.user.id, email: data.user.email ?? '' };
   },
 
@@ -430,7 +446,8 @@ export const supabaseService: DataService = {
 
   onAuthStateChange(callback: (user: AuthUser | null) => void): () => void {
     const client = requireClient();
-    const { data } = client.auth.onAuthStateChange((_event, session) => {
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
       if (session?.user) {
         callback({ id: session.user.id, email: session.user.email ?? '' });
       } else {
