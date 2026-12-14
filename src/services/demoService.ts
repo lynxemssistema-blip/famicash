@@ -1238,6 +1238,11 @@ export const demoService: DataService = {
       installment_group_id: input.installment_group_id ?? null,
       installment_index: input.installment_index ?? null,
       installment_total: input.installment_total ?? null,
+      counterparty_name: input.counterparty_name ?? null,
+      counterparty_document: input.counterparty_document ?? null,
+      counterparty_bank: input.counterparty_bank ?? null,
+      payment_method: input.payment_method ?? null,
+      statement_details: input.statement_details ?? null,
       source: input.source ?? 'app',
       source_transcript: input.source_transcript ?? null,
       created_at: new Date().toISOString(),
@@ -1331,6 +1336,11 @@ export const demoService: DataService = {
       bankAccountId?: string | null;
       bankName: string;
       externalId?: string | null;
+      counterpartyName?: string | null;
+      counterpartyDocument?: string | null;
+      counterpartyBank?: string | null;
+      paymentMethod?: string | null;
+      statementDetails?: string | null;
     }>
   ): Promise<void> {
     const store = loadStore();
@@ -1346,6 +1356,11 @@ export const demoService: DataService = {
           ...(u.bankAccountId !== undefined ? { bank_account_id: u.bankAccountId } : {}),
           bank_name: u.bankName,
           ...(u.externalId ? { external_id: u.externalId } : {}),
+          ...(u.counterpartyName ? { counterparty_name: u.counterpartyName } : {}),
+          ...(u.counterpartyDocument ? { counterparty_document: u.counterpartyDocument } : {}),
+          ...(u.counterpartyBank ? { counterparty_bank: u.counterpartyBank } : {}),
+          ...(u.paymentMethod ? { payment_method: u.paymentMethod } : {}),
+          ...(u.statementDetails ? { statement_details: u.statementDetails } : {}),
         };
       }
     }

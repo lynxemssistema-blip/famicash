@@ -130,7 +130,20 @@ export function filterTransactionsForReport(
       const cat = normalizeReportText(tx.category?.name ?? '');
       const bank = normalizeReportText(tx.bank_name ?? '');
       const author = normalizeReportText(tx.author?.full_name ?? '');
-      if (!desc.includes(query) && !cat.includes(query) && !bank.includes(query) && !author.includes(query)) {
+      const counterparty = normalizeReportText(tx.counterparty_name ?? '');
+      const cpBank = normalizeReportText(tx.counterparty_bank ?? '');
+      const method = normalizeReportText(tx.payment_method ?? '');
+      const details = normalizeReportText(tx.statement_details ?? '');
+      if (
+        !desc.includes(query) &&
+        !cat.includes(query) &&
+        !bank.includes(query) &&
+        !author.includes(query) &&
+        !counterparty.includes(query) &&
+        !cpBank.includes(query) &&
+        !method.includes(query) &&
+        !details.includes(query)
+      ) {
         return false;
       }
     }
@@ -376,7 +389,21 @@ export function buildReportCsv(params: ReportExportParams): string {
     lines.push('');
   }
 
-  pushRow(['Data', 'Tipo', 'Descrição', 'Categoria', 'Conta / Cartão', 'Autor', 'Conciliado', 'Valor (R$)']);
+  pushRow([
+    'Data',
+    'Tipo',
+    'Descrição',
+    'Destinatário/Remetente',
+    'Meio',
+    'CPF/CNPJ',
+    'Banco Contraparte',
+    'Categoria',
+    'Conta / Cartão',
+    'Autor',
+    'Conciliado',
+    'Valor (R$)',
+    'Detalhes do Extrato',
+  ]);
   const sortedTx = [...transactions].sort((a, b) =>
     b.transaction_date.localeCompare(a.transaction_date)
   );
@@ -388,11 +415,16 @@ export function buildReportCsv(params: ReportExportParams): string {
       formatDateBR(tx.transaction_date),
       tx.type === 'income' ? 'Receita' : 'Despesa',
       tx.description,
+      tx.counterparty_name ?? '',
+      tx.payment_method ?? '',
+      tx.counterparty_document ?? '',
+      tx.counterparty_bank ?? '',
       tx.category?.name ?? 'Sem categoria',
       accLabel,
       tx.author?.full_name ?? '',
       tx.reconciled ? 'Sim' : 'Não',
       Number(tx.amount).toFixed(2).replace('.', ','),
+      tx.statement_details ?? '',
     ]);
   }
 

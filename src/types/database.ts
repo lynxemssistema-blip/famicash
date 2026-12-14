@@ -253,6 +253,11 @@ export interface Transaction {
   installment_group_id?: string | null;
   installment_index?: number | null;
   installment_total?: number | null;
+  counterparty_name?: string | null;
+  counterparty_document?: string | null;
+  counterparty_bank?: string | null;
+  payment_method?: string | null;
+  statement_details?: string | null;
   source?: TransactionSource;
   source_transcript?: string | null;
   created_at: string;
@@ -380,6 +385,11 @@ export interface TransactionInput {
   installment_group_id?: string | null;
   installment_index?: number | null;
   installment_total?: number | null;
+  counterparty_name?: string | null;
+  counterparty_document?: string | null;
+  counterparty_bank?: string | null;
+  payment_method?: string | null;
+  statement_details?: string | null;
   source?: TransactionSource;
   source_transcript?: string | null;
   splits?: TransactionSplitInput[];

@@ -231,6 +231,11 @@ function mapTransactionRecord(row: Record<string, unknown>): Transaction {
       row.installment_total !== null && row.installment_total !== undefined
         ? Number(row.installment_total)
         : null,
+    counterparty_name: row.counterparty_name ? String(row.counterparty_name) : null,
+    counterparty_document: row.counterparty_document ? String(row.counterparty_document) : null,
+    counterparty_bank: row.counterparty_bank ? String(row.counterparty_bank) : null,
+    payment_method: row.payment_method ? String(row.payment_method) : null,
+    statement_details: row.statement_details ? String(row.statement_details) : null,
     source: (row.source as TransactionSource) ?? 'app',
     source_transcript: row.source_transcript ? String(row.source_transcript) : null,
     created_at: String(row.created_at),
@@ -954,6 +959,11 @@ export const supabaseService: DataService = {
         installment_group_id: input.installment_group_id ?? null,
         installment_index: input.installment_index ?? null,
         installment_total: input.installment_total ?? null,
+        counterparty_name: input.counterparty_name ?? null,
+        counterparty_document: input.counterparty_document ?? null,
+        counterparty_bank: input.counterparty_bank ?? null,
+        payment_method: input.payment_method ?? null,
+        statement_details: input.statement_details ?? null,
         source: input.source ?? 'app',
         source_transcript: input.source_transcript ?? null,
       })
@@ -1056,6 +1066,11 @@ export const supabaseService: DataService = {
         installment_group_id: input.installment_group_id ?? null,
         installment_index: input.installment_index ?? null,
         installment_total: input.installment_total ?? null,
+        counterparty_name: input.counterparty_name ?? null,
+        counterparty_document: input.counterparty_document ?? null,
+        counterparty_bank: input.counterparty_bank ?? null,
+        payment_method: input.payment_method ?? null,
+        statement_details: input.statement_details ?? null,
         source: input.source ?? 'app',
       });
     });
@@ -1134,6 +1149,11 @@ export const supabaseService: DataService = {
       bankAccountId?: string | null;
       bankName: string;
       externalId?: string | null;
+      counterpartyName?: string | null;
+      counterpartyDocument?: string | null;
+      counterpartyBank?: string | null;
+      paymentMethod?: string | null;
+      statementDetails?: string | null;
     }>
   ): Promise<void> {
     if (updates.length === 0) return;
@@ -1149,6 +1169,11 @@ export const supabaseService: DataService = {
         };
         if (u.bankAccountId !== undefined) payload.bank_account_id = u.bankAccountId;
         if (u.externalId) payload.external_id = u.externalId;
+        if (u.counterpartyName) payload.counterparty_name = u.counterpartyName;
+        if (u.counterpartyDocument) payload.counterparty_document = u.counterpartyDocument;
+        if (u.counterpartyBank) payload.counterparty_bank = u.counterpartyBank;
+        if (u.paymentMethod) payload.payment_method = u.paymentMethod;
+        if (u.statementDetails) payload.statement_details = u.statementDetails;
         const { error } = await client.from('transactions').update(payload).eq('id', u.id);
         if (error) throw translateError(error, 'Erro ao conciliar lançamento existente.');
       })

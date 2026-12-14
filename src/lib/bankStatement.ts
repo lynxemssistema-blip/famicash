@@ -29,6 +29,11 @@ export interface ParsedStatementEntry {
   type: TransactionType;
   category_id: string;
   external_id: string;
+  counterparty_name?: string;
+  counterparty_document?: string;
+  counterparty_bank?: string;
+  payment_method?: string;
+  statement_details?: string;
 }
 
 export interface ParsedBankStatement {
@@ -100,6 +105,197 @@ function normalizeText(str: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+export interface ExtractedStatementDetails {
+  counterpartyName?: string;
+  counterpartyDocument?: string;
+  counterpartyBank?: string;
+  paymentMethod?: string;
+  statementDetails?: string;
+}
+
+const KNOWN_COUNTERPARTY_BANKS: Array<{ test: RegExp; label: string }> = [
+  { test: /\b(?:nu\s+pagamentos|nubank|bco\s*260|260\s*-)\b/i, label: 'Nubank' },
+  { test: /\b(?:itau(?:\s+unibanco)?|iti\b|bco\s*341|341\s*-)\b/i, label: 'Itaú' },
+  { test: /\b(?:banco\s+do\s+brasil|bb\s+s\.?a\.?|bco\s*001|001\s*-)\b/i, label: 'Banco do Brasil' },
+  { test: /\b(?:banco\s+inter|inter\s+s\.?a\.?|inter\s+pagamentos|bco\s*077|077\s*-)\b/i, label: 'Inter' },
+  { test: /\b(?:bradesco|bco\s*237|237\s*-)\b/i, label: 'Bradesco' },
+  { test: /\b(?:santander|bco\s*033|033\s*-)\b/i, label: 'Santander' },
+  { test: /\b(?:caixa\s+economica|cef\b|caixa\s+tem|bco\s*104|104\s*-)\b/i, label: 'Caixa' },
+  { test: /\b(?:c6\s*bank|banco\s*c6|bco\s*336|336\s*-)\b/i, label: 'C6 Bank' },
+  { test: /\b(?:mercado\s*pago|mercadopago|bco\s*323|323\s*-)\b/i, label: 'Mercado Pago' },
+  { test: /\b(?:pagbank|pagseguro|bco\s*290|290\s*-)\b/i, label: 'PagBank' },
+  { test: /\b(?:picpay|bco\s*380|380\s*-)\b/i, label: 'PicPay' },
+  { test: /\b(?:sicredi|bco\s*748|748\s*-)\b/i, label: 'Sicredi' },
+  { test: /\b(?:sicoob|bco\s*756|756\s*-)\b/i, label: 'Sicoob' },
+  { test: /\b(?:btg\s*pactual|bco\s*208|208\s*-)\b/i, label: 'BTG Pactual' },
+  { test: /\b(?:xp\s+invest|banco\s+xp|bco\s*102|bco\s*348)\b/i, label: 'XP' },
+  { test: /\b(?:stone|ton\b|bco\s*197)\b/i, label: 'Stone' },
+  { test: /\b(?:banco\s+original|bco\s*212)\b/i, label: 'Banco Original' },
+  { test: /\b(?:neon|bco\s*536|bco\s*655)\b/i, label: 'Neon' },
+  { test: /\b(?:safra|bco\s*422)\b/i, label: 'Safra' },
+];
+
+const CPF_CNPJ_PATTERN =
+  /(?:[•*●xX]{2,3}\.\d{3}\.\d{3}-[•*●xX\d]{2}|\d{3}\.\d{3}\.\d{3}-\d{2}|[•*●xX]{2}\.\d{3}\.\d{3}\/\d{4}-[•*●xX\d]{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/;
+
+function detectPaymentMethodFromText(rawText: string): string | undefined {
+  const n = normalizeText(rawText);
+  if (!n) return undefined;
+  if (/\bpix\b/.test(n)) return 'Pix';
+  if (/\bted\b/.test(n)) return 'TED';
+  if (/\bdoc\b/.test(n)) return 'DOC';
+  if (/\bboleto\b|\btitulo bancario\b|\bpagto.*titulo\b|\bcodigo de barras\b/.test(n)) {
+    return 'Boleto';
+  }
+  if (/\bdebito\b|\bcompra no debito\b|\bcompra cartao\b/.test(n)) return 'Cartão de Débito';
+  if (/\bcredito\b|\bfatura\b|\bparcela\b/.test(n)) return 'Cartão de Crédito';
+  if (/\bdebito automatico\b|\bdeb\.?\s*aut\b/.test(n)) return 'Débito Automático';
+  if (/\bsaque\b|\b24h\b/.test(n)) return 'Saque';
+  if (/\brendimento\b|\bdividendos?\b|\bjcp\b|\bresgate\b/.test(n)) return 'Rendimento';
+  if (/\btarifa\b|\biof\b|\bjuros\b|\banuidade\b/.test(n)) return 'Tarifa / Encargo';
+  if (/\btransferencia\b|\btransf\b/.test(n)) return 'Transferência';
+  return undefined;
+}
+
+function detectCounterpartyBankFromText(rawText: string): string | undefined {
+  const normText = normalizeText(rawText);
+  for (const b of KNOWN_COUNTERPARTY_BANKS) {
+    if (b.test.test(normText)) return b.label;
+  }
+  const bcoMatch = /\b(?:BCO|BANCO)\s+([A-ZÀ-ÿ0-9\s.&]{2,28}?)(?:\s*\(\d{3,4}\)|\s+AG\b|\s+CC\b|$)/i.exec(
+    rawText
+  );
+  if (bcoMatch) {
+    return normalizeBankName(bcoMatch[1].trim());
+  }
+  return undefined;
+}
+
+function isNonNameSegment(segment: string): boolean {
+  const clean = segment.trim();
+  if (!clean || clean.length < 2) return true;
+  if (CPF_CNPJ_PATTERN.test(clean)) return true;
+  if (/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?:\s+\d{1,2}:\d{2})?$/.test(clean)) return true;
+  if (/^\(?\s*\d{3,5}\s*\)?$/.test(clean)) return true;
+  if (/^(?:ag(?:encia)?|cc|conta|banco|bco|instituicao)\b[\s:.\-0-9xX/]*$/i.test(clean)) return true;
+  if (/^\d[\d\s./-]{3,}$/.test(clean)) return true;
+  const n = normalizeText(clean);
+  if (
+    /^(?:transferencia\s+(?:enviada|recebida)(?:\s+pelo\s+pix)?|pix\s+(?:enviado|recebido|transf)|ted\s+(?:enviada|recebida)|doc\s+(?:enviado|recebido)|pagamento(?:\s+(?:de\s+)?(?:boleto|fatura|efetuado))?|compra\s+(?:no\s+)?(?:debito|credito)|debito\s+automatico|valor\s+adicionado\s+na\s+conta|aplicacao\s+rdb|resgate\s+rdb)$/.test(
+      n
+    )
+  ) {
+    return true;
+  }
+  if (KNOWN_COUNTERPARTY_BANKS.some((b) => b.test.test(n)) && clean.split(/\s+/).length <= 5) {
+    return true;
+  }
+  return false;
+}
+
+function cleanCounterpartyCandidate(raw: string): string {
+  let clean = raw.replace(/\s+/g, ' ').trim();
+  clean = clean.replace(/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s*(?:\d{1,2}:\d{2}(?::\d{2})?)?\s*/i, '');
+  clean = clean.replace(
+    /^(?:pix\s+(?:enviado|recebido|transferencia)|transferencia\s+(?:enviada|recebida)(?:\s+pelo\s+pix)?|ted\s+(?:enviada|recebida)|doc\s+(?:enviado|recebido)|pagamento(?:\s+de\s+boleto)?|pagto|compra\s+no\s+debito|debito\s+automatico)\s*(?:[-–—:|]|para|de|a)\s+/i,
+    ''
+  );
+  clean = clean.replace(/^(?:de|para)\s+/i, '');
+  clean = clean.replace(/\s+(?:cpf|cnpj|ag(?:encia)?|cc|conta|bco|banco)\b.*$/i, '');
+  clean = clean.replace(CPF_CNPJ_PATTERN, '').replace(/[-–—:|]+\s*$/, '').trim();
+  return clean.slice(0, 90);
+}
+
+export function extractStatementEntryDetails(params: {
+  rawText: string;
+  type: TransactionType;
+  explicitCounterparty?: string;
+  explicitDocument?: string;
+  explicitBank?: string;
+  explicitMethod?: string;
+  extraNotes?: string[];
+}): ExtractedStatementDetails {
+  const combinedRaw = [
+    params.rawText,
+    params.explicitCounterparty,
+    params.explicitDocument,
+    params.explicitBank,
+    params.explicitMethod,
+    ...(params.extraNotes ?? []),
+  ]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join(' • ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const docMatch = CPF_CNPJ_PATTERN.exec(
+    [params.explicitDocument, params.rawText, ...(params.extraNotes ?? [])].filter(Boolean).join(' ')
+  );
+  const counterpartyDocument =
+    params.explicitDocument?.trim() || (docMatch ? docMatch[0].trim() : undefined);
+
+  const paymentMethod =
+    params.explicitMethod?.trim() || detectPaymentMethodFromText(combinedRaw);
+
+  const counterpartyBank =
+    (params.explicitBank?.trim() ? normalizeBankName(params.explicitBank.trim()) : undefined) ||
+    detectCounterpartyBankFromText(
+      [params.rawText, ...(params.extraNotes ?? [])].filter(Boolean).join(' ')
+    );
+
+  let counterpartyName = params.explicitCounterparty?.replace(/\s+/g, ' ').trim();
+  if (counterpartyName && isNonNameSegment(counterpartyName)) {
+    counterpartyName = undefined;
+  }
+
+  if (!counterpartyName && params.rawText.trim()) {
+    const segments = params.rawText
+      .split(/\s+[-–—|•]\s+|\s*-\s+/)
+      .map((s) => cleanCounterpartyCandidate(s))
+      .filter((s) => !isNonNameSegment(s));
+
+    if (segments.length > 0) {
+      counterpartyName = segments[0];
+    } else {
+      const prefixExtracted = cleanCounterpartyCandidate(params.rawText);
+      if (
+        prefixExtracted &&
+        normalizeText(prefixExtracted) !== normalizeText(params.rawText) &&
+        !isNonNameSegment(prefixExtracted)
+      ) {
+        counterpartyName = prefixExtracted;
+      }
+    }
+  }
+
+  const statementDetails = combinedRaw ? combinedRaw.slice(0, 400) : undefined;
+
+  return {
+    counterpartyName: counterpartyName || undefined,
+    counterpartyDocument: counterpartyDocument || undefined,
+    counterpartyBank: counterpartyBank || undefined,
+    paymentMethod: paymentMethod || undefined,
+    statementDetails,
+  };
+}
+
+export function enrichStatementDescription(
+  baseDescription: string,
+  counterpartyName?: string,
+  maxLen = 140
+): string {
+  const cleanBase = baseDescription.replace(/\s+/g, ' ').trim();
+  const cleanParty = counterpartyName?.replace(/\s+/g, ' ').trim() ?? '';
+  if (
+    cleanParty &&
+    cleanParty.length >= 2 &&
+    !normalizeText(cleanBase).includes(normalizeText(cleanParty))
+  ) {
+    return `${cleanBase} — ${cleanParty}`.slice(0, maxLen);
+  }
+  return cleanBase.slice(0, maxLen);
 }
 
 export function normalizeAccountDigits(value: string): string {
@@ -361,13 +557,15 @@ export function parseOfxStatement(
     const trnTypeRaw = readOfxTag(block, 'TRNTYPE').toUpperCase();
     const memo = readOfxTag(block, 'MEMO');
     const name = readOfxTag(block, 'NAME');
+    const payeeBlock = /<PAYEE>([\s\S]*?)<\/PAYEE>/i.exec(block)?.[1] ?? '';
+    const payeeName = payeeBlock ? readOfxTag(payeeBlock, 'NAME') : '';
+    const refNum = readOfxTag(block, 'REFNUM') || readOfxTag(block, 'CHECKNUM');
     const fitId = readOfxTag(block, 'FITID');
 
     let rawDesc = (memo || name || 'Movimentação bancária').replace(/\s+/g, ' ').trim();
-    if (name && memo && !normalizeText(memo).includes(normalizeText(name)) && name.length <= 28) {
+    if (name && memo && !normalizeText(memo).includes(normalizeText(name))) {
       rawDesc = `${name} - ${memo}`;
     }
-    const description = rawDesc.slice(0, 80);
 
     // Em cartão OFX, compras geralmente vêm negativas (ou positivas se fatura inverted); normalizamos via sinal padrão OFX: negativo = despesa, positivo = crédito/estorno
     const type: TransactionType =
@@ -376,6 +574,20 @@ export function parseOfxStatement(
           ? 'expense'
           : 'income'
         : 'expense';
+
+    const extracted = extractStatementEntryDetails({
+      rawText: rawDesc,
+      type,
+      explicitCounterparty: payeeName || undefined,
+      explicitMethod: isCreditCard
+        ? 'Cartão de Crédito'
+        : trnTypeRaw === 'CHECK'
+        ? 'Cheque'
+        : undefined,
+      extraNotes: refNum ? [`Ref: ${refNum}`] : [],
+    });
+
+    const description = enrichStatementDescription(rawDesc, extracted.counterpartyName, 140);
 
     const amount = round2(Math.abs(signedAmt));
     if (isCreditCard && type === 'income' && /pagamento recebido|pagamento fatura|pagto fatura/i.test(description)) {
@@ -404,14 +616,23 @@ export function parseOfxStatement(
     }
     usedExternalIds.add(externalId);
 
+    const catSearchText = [description, extracted.counterpartyName, extracted.statementDetails]
+      .filter(Boolean)
+      .join(' ');
+
     entries.push({
       tempId: `entry-${i}-${externalId}`,
       transaction_date: dt,
       description,
       amount,
       type,
-      category_id: suggestCategoryForDescription(description, type, categories),
+      category_id: suggestCategoryForDescription(catSearchText, type, categories),
       external_id: externalId,
+      counterparty_name: extracted.counterpartyName,
+      counterparty_document: extracted.counterpartyDocument,
+      counterparty_bank: extracted.counterpartyBank,
+      payment_method: extracted.paymentMethod,
+      statement_details: extracted.statementDetails,
     });
   }
 
@@ -547,8 +768,62 @@ export function parseCsvStatement(
       c.includes('descricao') ||
       c.includes('titulo')
   );
-  const fallbackDescIdx = headersNorm.findIndex((c) => c.includes('detalhes') || c.includes('memo'));
-  const resolvedDescIdx = descIdx !== -1 ? descIdx : fallbackDescIdx;
+  const titleIdx = headersNorm.findIndex(
+    (c) =>
+      c === 'titulo' ||
+      c === 'operacao' ||
+      c === 'transacao' ||
+      c === 'tipo transacao' ||
+      c === 'historico'
+  );
+  const detailsColIdx = headersNorm.findIndex(
+    (c) =>
+      c.includes('detalhes') ||
+      c.includes('complemento') ||
+      c.includes('observacao') ||
+      c === 'memo' ||
+      c.includes('informacoes adicionais')
+  );
+  const counterpartyColIdx = headersNorm.findIndex(
+    (c) =>
+      !c.includes('cartao') &&
+      !c.includes('titular') &&
+      (c.includes('destinatario') ||
+        c.includes('favorecido') ||
+        c.includes('beneficiario') ||
+        c.includes('pagador') ||
+        c.includes('remetente') ||
+        c.includes('contraparte') ||
+        c.includes('razao social') ||
+        c === 'para' ||
+        c === 'origem' ||
+        c === 'destino')
+  );
+  const docColIdx = headersNorm.findIndex(
+    (c) =>
+      c.includes('cpf/cnpj') ||
+      c === 'cpf' ||
+      c === 'cnpj' ||
+      c.includes('documento destinatario') ||
+      c.includes('cpf/cnpj')
+  );
+  const bankColIdx = headersNorm.findIndex(
+    (c) =>
+      c.includes('banco destino') ||
+      c.includes('banco origem') ||
+      c.includes('banco contraparte') ||
+      c.includes('instituicao') ||
+      c === 'banco'
+  );
+  const methodColIdx = headersNorm.findIndex(
+    (c) =>
+      c.includes('forma de pagamento') ||
+      c.includes('meio de pagamento') ||
+      c === 'modalidade' ||
+      c === 'canal'
+  );
+  const timeColIdx = headersNorm.findIndex((c) => c === 'hora' || c === 'horario');
+  const resolvedDescIdx = descIdx !== -1 ? descIdx : detailsColIdx;
 
   const idIdx = headersNorm.findIndex((c) => c === 'identificador' || c === 'id' || c === 'fitid' || c.includes('documento'));
   const cardFinalIdx = headersNorm.findIndex((c) => c.includes('final do cartao') || c === 'final');
@@ -716,17 +991,56 @@ export function parseCsvStatement(
       continue;
     }
 
-    let description = descRaw.replace(/\s+/g, ' ').trim();
+    const titleColVal =
+      titleIdx !== -1 && titleIdx !== resolvedDescIdx ? (cols[titleIdx] ?? '').trim() : '';
+    const detailsColVal =
+      detailsColIdx !== -1 && detailsColIdx !== resolvedDescIdx
+        ? (cols[detailsColIdx] ?? '').trim()
+        : '';
+    const explicitCounterparty =
+      counterpartyColIdx !== -1 ? (cols[counterpartyColIdx] ?? '').trim() : '';
+    const explicitDocument = docColIdx !== -1 ? (cols[docColIdx] ?? '').trim() : '';
+    const explicitBank = bankColIdx !== -1 ? (cols[bankColIdx] ?? '').trim() : '';
+    const explicitMethod = methodColIdx !== -1 ? (cols[methodColIdx] ?? '').trim() : '';
+    const timeColVal = timeColIdx !== -1 ? (cols[timeColIdx] ?? '').trim() : '';
+
+    let rawDesc = descRaw.replace(/\s+/g, ' ').trim();
+    if (titleColVal && !normalizeText(rawDesc).includes(normalizeText(titleColVal))) {
+      rawDesc = rawDesc ? `${titleColVal} - ${rawDesc}` : titleColVal;
+    }
+
+    const extracted = extractStatementEntryDetails({
+      rawText: [rawDesc, detailsColVal].filter(Boolean).join(' - '),
+      type,
+      explicitCounterparty: explicitCounterparty || undefined,
+      explicitDocument: explicitDocument || undefined,
+      explicitBank: explicitBank || undefined,
+      explicitMethod:
+        explicitMethod || (isCreditCard ? 'Cartão de Crédito' : undefined),
+      extraNotes: [
+        detailsColVal && !normalizeText(rawDesc).includes(normalizeText(detailsColVal))
+          ? detailsColVal
+          : '',
+        timeColVal ? `Hora: ${timeColVal}` : '',
+      ].filter(Boolean),
+    });
+
+    let description = rawDesc;
+    let hasInstallmentTag = false;
     if (parcelaIdx !== -1) {
       const parcela = (cols[parcelaIdx] ?? '').trim();
       if (parcela && !/^(unica|única|1\/1|-)$/i.test(parcela) && !description.includes(parcela)) {
         description = `${description} (${parcela})`;
+        hasInstallmentTag = true;
       }
+    }
+    if (!hasInstallmentTag && extracted.counterpartyName) {
+      description = enrichStatementDescription(description, extracted.counterpartyName, 140);
     }
     if (!description) {
       description = type === 'income' ? 'Crédito em conta' : 'Débito em conta';
     }
-    description = description.slice(0, 80);
+    description = description.slice(0, 140);
 
     if (type === 'income') totalIncome = round2(totalIncome + amount);
     else totalExpense = round2(totalExpense + amount);
@@ -752,14 +1066,23 @@ export function parseCsvStatement(
     }
     usedExternalIds.add(externalId);
 
+    const catSearchText = [description, extracted.counterpartyName, extracted.statementDetails]
+      .filter(Boolean)
+      .join(' ');
+
     entries.push({
       tempId: `csv-${i}-${externalId}`,
       transaction_date: dt,
       description,
       amount,
       type,
-      category_id: suggestCategoryForDescription(description, type, categories),
+      category_id: suggestCategoryForDescription(catSearchText, type, categories),
       external_id: externalId,
+      counterparty_name: extracted.counterpartyName,
+      counterparty_document: extracted.counterpartyDocument,
+      counterparty_bank: extracted.counterpartyBank,
+      payment_method: extracted.paymentMethod,
+      statement_details: extracted.statementDetails,
     });
   }
 

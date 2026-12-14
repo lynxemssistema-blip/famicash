@@ -89,6 +89,8 @@ export function QuickTransactionModal({
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [bankAccountId, setBankAccountId] = useState<string>('');
   const [installments, setInstallments] = useState<number>(1);
+  const [counterpartyName, setCounterpartyName] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('');
   const [date, setDate] = useState(getTodayISO());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -153,6 +155,8 @@ export function QuickTransactionModal({
       setType(editingTransaction.type);
       setAmountRaw(String(editingTransaction.amount).replace('.', ','));
       setDescription(editingTransaction.description);
+      setCounterpartyName(editingTransaction.counterparty_name ?? '');
+      setPaymentMethod(editingTransaction.payment_method ?? '');
       setCategoryId(editingTransaction.category_id ?? '');
       setBankAccountId(editingTransaction.bank_account_id ?? '');
       setDate(editingTransaction.transaction_date);
@@ -189,6 +193,8 @@ export function QuickTransactionModal({
       setType('expense');
       setAmountRaw('');
       setDescription('');
+      setCounterpartyName('');
+      setPaymentMethod('');
       setCategoryId('');
       setBankAccountId('');
       setDate(getTodayISO());
@@ -533,7 +539,13 @@ export function QuickTransactionModal({
           paidByUserId: targetGroupId ? paidByUserId || user?.id || null : null,
           source: scanResult ? 'receipt_ai' : 'app',
         });
-        await addInstallmentTransactions(installmentRows);
+        await addInstallmentTransactions(
+          installmentRows.map((row) => ({
+            ...row,
+            counterparty_name: counterpartyName.trim() || null,
+            payment_method: paymentMethod.trim() || 'Cartão de Crédito',
+          }))
+        );
         onClose();
         return;
       }
@@ -548,6 +560,8 @@ export function QuickTransactionModal({
         transaction_date: date,
         paid_by_user_id: targetGroupId ? paidByUserId || user?.id || null : null,
         split_mode: effectiveSplitMode,
+        counterparty_name: counterpartyName.trim() || null,
+        payment_method: paymentMethod.trim() || null,
         source: scanResult ? ('receipt_ai' as const) : ('app' as const),
         splits: computedSplits,
       };
@@ -1139,6 +1153,83 @@ export function QuickTransactionModal({
               A data selecionada pertence a <strong>{differentMonthLabel}</strong>. Ao confirmar, o app abrirá esse mês para exibir o lançamento.
             </div>
           )}
+
+          {/* Destinatário & Meio de pagamento (opcional) */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="quick-tx-counterparty"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {type === 'income' ? 'Remetente / Origem' : 'Destinatário / Local'}
+              </label>
+              <input
+                id="quick-tx-counterparty"
+                type="text"
+                disabled={!canModify}
+                value={counterpartyName}
+                onChange={(e) => setCounterpartyName(e.target.value)}
+                placeholder="Ex.: Maria Silva, Assaí..."
+                maxLength={100}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="quick-tx-method"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Meio (opcional)
+              </label>
+              <select
+                id="quick-tx-method"
+                disabled={!canModify}
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white text-slate-700"
+              >
+                <option value="">Não informado</option>
+                <option value="Pix">Pix</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Boleto">Boleto</option>
+                <option value="TED">TED</option>
+                <option value="DOC">DOC</option>
+                <option value="Débito Automático">Débito Automático</option>
+                <option value="Transferência">Transferência</option>
+                <option value="Dinheiro">Dinheiro</option>
+              </select>
+            </div>
+          </div>
+
+          {editingTransaction &&
+            (editingTransaction.counterparty_document ||
+              editingTransaction.counterparty_bank ||
+              editingTransaction.statement_details) && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 space-y-1 text-[11px]">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Detalhes extraídos do extrato
+                </p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {editingTransaction.counterparty_bank && (
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">
+                      Banco: {editingTransaction.counterparty_bank}
+                    </span>
+                  )}
+                  {editingTransaction.counterparty_document && (
+                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 text-[10px] font-semibold tabular-nums">
+                      CPF/CNPJ: {editingTransaction.counterparty_document}
+                    </span>
+                  )}
+                </div>
+                {editingTransaction.statement_details && (
+                  <p className="text-[10.5px] text-slate-600 leading-snug break-words">
+                    {editingTransaction.statement_details}
+                  </p>
+                )}
+              </div>
+            )}
 
           {scopedAccounts.length > 0 && (
             <div className="space-y-2">

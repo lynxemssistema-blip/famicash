@@ -100,7 +100,15 @@ export interface ReconciliationApplyParams {
   totalExpense: number;
   includeOpeningBalance: boolean;
   newEntries: ParsedStatementEntry[];
-  matchedUpdates: Array<{ id: string; externalId?: string | null }>;
+  matchedUpdates: Array<{
+    id: string;
+    externalId?: string | null;
+    counterpartyName?: string | null;
+    counterpartyDocument?: string | null;
+    counterpartyBank?: string | null;
+    paymentMethod?: string | null;
+    statementDetails?: string | null;
+  }>;
 }
 
 interface ToastMessage {
@@ -2021,6 +2029,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         bank_account_id: resolvedAccountId,
         bank_name: params.bankName,
         external_id: e.external_id,
+        counterparty_name: e.counterparty_name ?? null,
+        counterparty_document: e.counterparty_document ?? null,
+        counterparty_bank: e.counterparty_bank ?? null,
+        payment_method: e.payment_method ?? null,
+        statement_details: e.statement_details ?? null,
+        source: 'statement',
       }));
 
       if (hasOpeningEntry && params.openingBalance !== null) {
@@ -2064,6 +2078,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             bankAccountId: resolvedAccountId,
             bankName: params.bankName,
             externalId: m.externalId,
+            counterpartyName: m.counterpartyName,
+            counterpartyDocument: m.counterpartyDocument,
+            counterpartyBank: m.counterpartyBank,
+            paymentMethod: m.paymentMethod,
+            statementDetails: m.statementDetails,
           }))
         );
       }

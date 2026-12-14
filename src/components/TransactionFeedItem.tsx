@@ -138,6 +138,24 @@ export function TransactionFeedItem({
             <span className="text-slate-300">•</span>
             <span>{formatDateBR(transaction.transaction_date)}</span>
           </div>
+          {(transaction.counterparty_name ||
+            transaction.payment_method ||
+            transaction.counterparty_bank) && (
+            <p className="text-[10px] text-slate-600 truncate mt-0.5">
+              {[
+                transaction.counterparty_name &&
+                !transaction.description
+                  .toLowerCase()
+                  .includes(transaction.counterparty_name.toLowerCase())
+                  ? `${isIncome ? 'De' : 'Para'}: ${transaction.counterparty_name}`
+                  : transaction.counterparty_name,
+                transaction.payment_method,
+                transaction.counterparty_bank,
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </p>
+          )}
         </div>
       </div>
 

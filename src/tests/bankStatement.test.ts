@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import parseStatementPhp from '../../public/api/parse-statement.php?raw';
 import {
   computeReconciliationSummary,
   decodeStatementBuffer,
@@ -410,5 +411,57 @@ Data Lançamento;Data Contábil;Título;Descrição;Entrada(R$);Saída(R$);Saldo
     const newCount = rows.filter((r) => r.status === 'new' && r.selected).length;
     expect(dupCount).toBe(2);
     expect(newCount).toBe(1);
+  });
+
+  it('extracts counterparty name, CPF/CNPJ, counterparty bank, payment method and full details from Nubank OFX without 80-char truncation', () => {
+    const nubankOfx = `<OFX>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS>
+<BANKACCTFROM><BANKID>260</BANKID><BRANCHID>0001</BRANCHID><ACCTID>94812-3</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>
+<BANKTRANLIST>
+<STMTTRN>
+  <TRNTYPE>DEBIT</TRNTYPE>
+  <DTPOSTED>20261210120000</DTPOSTED>
+  <TRNAMT>-350.00</TRNAMT>
+  <FITID>NU-PIX-9988</FITID>
+  <MEMO>Transferência enviada pelo Pix - MARIA APARECIDA DA SILVA - •••.456.789-•• - ITAÚ UNIBANCO S.A. Ag 0412 CC 98765-4</MEMO>
+</STMTTRN>
+</BANKTRANLIST>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+    const parsed = parseOfxStatement(nubankOfx, 'Detectar automático', CATEGORIES, 'nubank-dez.ofx');
+    expect(parsed.entries).toHaveLength(1);
+    const e = parsed.entries[0];
+    expect(e.counterparty_name).toBe('MARIA APARECIDA DA SILVA');
+    expect(e.counterparty_document).toBe('•••.456.789-••');
+    expect(e.counterparty_bank).toBe('Itaú');
+    expect(e.payment_method).toBe('Pix');
+    expect(e.description).toContain('MARIA APARECIDA DA SILVA');
+    expect(e.description.length).toBeGreaterThan(80);
+    expect(e.statement_details).toContain('ITAÚ UNIBANCO S.A.');
+  });
+
+  it('extracts structured counterparty columns from CSV and enriches generic descriptions', () => {
+    const detailedCsv = `Data;Operação;Favorecido;CPF/CNPJ Destinatário;Banco Destino;Detalhes;Valor
+14/12/2026;Transferência enviada pelo Pix;João Pedro Costa Lima;123.456.789-00;Banco do Brasil;Aluguel sala comercial;-1850,00`;
+
+    const parsed = parseCsvStatement(detailedCsv, 'Inter', CATEGORIES, 'extrato-detalhado.csv');
+    expect(parsed.entries).toHaveLength(1);
+    const e = parsed.entries[0];
+    expect(e.counterparty_name).toBe('João Pedro Costa Lima');
+    expect(e.counterparty_document).toBe('123.456.789-00');
+    expect(e.counterparty_bank).toBe('Banco do Brasil');
+    expect(e.payment_method).toBe('Pix');
+    expect(e.description).toContain('João Pedro Costa Lima');
+    expect(e.statement_details).toContain('Aluguel sala comercial');
+  });
+
+  it('includes structured counterparty fields and security headers in parse-statement.php', () => {
+    expect(parseStatementPhp).toContain('counterparty_name');
+    expect(parseStatementPhp).toContain('counterparty_document');
+    expect(parseStatementPhp).toContain('counterparty_bank');
+    expect(parseStatementPhp).toContain('payment_method');
+    expect(parseStatementPhp).toContain('statement_details');
+    expect(parseStatementPhp).toContain('x-goog-api-key');
+    expect(parseStatementPhp).toContain('userHasActiveProAccess');
   });
 });

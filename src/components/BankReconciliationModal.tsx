@@ -20,6 +20,7 @@ import {
   Sparkles,
   Unlink2,
   Upload,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -299,7 +300,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
 
   function updateEntryField(
     tempId: string,
-    field: 'description' | 'category_id',
+    field: 'description' | 'category_id' | 'counterparty_name',
     value: string
   ) {
     setRows((prev) =>
@@ -351,6 +352,11 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
       .map((r) => ({
         id: r.matchedTransaction!.id,
         externalId: r.entry.external_id,
+        counterpartyName: r.entry.counterparty_name ?? null,
+        counterpartyDocument: r.entry.counterparty_document ?? null,
+        counterpartyBank: r.entry.counterparty_bank ?? null,
+        paymentMethod: r.entry.payment_method ?? null,
+        statementDetails: r.entry.statement_details ?? null,
       }));
 
     if (
@@ -1063,6 +1069,52 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                               </span>
                             </div>
 
+                            {/* Detalhes ricos extraídos (Destinatário, CPF/CNPJ, Banco, Meio, Complemento) */}
+                            <div className="pl-7 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-[10.5px] text-slate-800 max-w-full">
+                                  <User className="w-3 h-3 text-slate-500 shrink-0" />
+                                  <span className="font-bold text-slate-500 shrink-0">
+                                    {entry.type === 'income' ? 'De:' : 'Para:'}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={entry.counterparty_name ?? ''}
+                                    onChange={(e) =>
+                                      updateEntryField(
+                                        entry.tempId,
+                                        'counterparty_name',
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="Destinatário / estabelecimento"
+                                    className="bg-transparent font-semibold text-slate-900 focus:outline-none min-w-[110px] max-w-[190px]"
+                                  />
+                                </div>
+                                {entry.payment_method && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 text-[10px] font-bold">
+                                    {entry.payment_method}
+                                  </span>
+                                )}
+                                {entry.counterparty_bank && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">
+                                    {entry.counterparty_bank}
+                                  </span>
+                                )}
+                                {entry.counterparty_document && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium tabular-nums">
+                                    {entry.counterparty_document}
+                                  </span>
+                                )}
+                              </div>
+                              {entry.statement_details &&
+                                entry.statement_details !== entry.description && (
+                                  <p className="text-[10px] text-slate-500 leading-snug break-words">
+                                    {entry.statement_details}
+                                  </p>
+                                )}
+                            </div>
+
                             <div className="flex items-center justify-between gap-2 pl-7 flex-wrap">
                               <span className="text-[11px] text-slate-500">
                                 {formatDateBR(entry.transaction_date)}
@@ -1163,6 +1215,31 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                             <span>Desvincular</span>
                           </button>
                         </div>
+                        {(entry.counterparty_name || entry.payment_method || entry.counterparty_bank || entry.counterparty_document) && (
+                          <div className="flex items-center gap-1.5 pl-7 flex-wrap text-[10px]">
+                            {entry.counterparty_name && (
+                              <span className="px-1.5 py-0.5 rounded bg-white text-slate-800 font-semibold border border-emerald-200">
+                                {entry.type === 'income' ? 'De: ' : 'Para: '}
+                                {entry.counterparty_name}
+                              </span>
+                            )}
+                            {entry.payment_method && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 font-bold">
+                                {entry.payment_method}
+                              </span>
+                            )}
+                            {entry.counterparty_bank && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-bold">
+                                {entry.counterparty_bank}
+                              </span>
+                            )}
+                            {entry.counterparty_document && (
+                              <span className="text-slate-500 tabular-nums">
+                                {entry.counterparty_document}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))
                   )}

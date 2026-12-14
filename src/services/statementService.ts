@@ -1,6 +1,8 @@
 import {
   decodeStatementBuffer,
   deterministicExternalId,
+  enrichStatementDescription,
+  extractStatementEntryDetails,
   normalizeAccountDigits,
   normalizeBankName,
   parseCsvStatement,
@@ -34,17 +36,90 @@ function buildDemoStatement(bankHint: string, categories: Category[], fileName: 
   const accountType: BankAccountType = isCard ? 'credit_card' : 'checking';
   const accountNumber = isCard ? '4829' : '94812-3';
 
-  const rawRows: Array<{ date: string; desc: string; amount: number; type: TransactionType }> = isCard
+  const rawRows: Array<{
+    date: string;
+    desc: string;
+    amount: number;
+    type: TransactionType;
+    counterparty_name?: string;
+    counterparty_document?: string;
+    counterparty_bank?: string;
+    payment_method?: string;
+    statement_details?: string;
+  }> = isCard
     ? [
-        { date: `${ym}-03`, desc: 'Amazon Brasil (2/5)', amount: 189.9, type: 'expense' },
-        { date: `${ym}-06`, desc: 'Drogasil Farmácia', amount: 112.4, type: 'expense' },
-        { date: `${ym}-09`, desc: 'Posto Ipiranga', amount: 230.0, type: 'expense' },
+        {
+          date: `${ym}-03`,
+          desc: 'Amazon Brasil (2/5)',
+          amount: 189.9,
+          type: 'expense',
+          counterparty_name: 'Amazon Brasil',
+          payment_method: 'Cartão de Crédito',
+          statement_details: 'Compra online Amazon.com.br Parcela 2/5',
+        },
+        {
+          date: `${ym}-06`,
+          desc: 'Drogasil Farmácia',
+          amount: 112.4,
+          type: 'expense',
+          counterparty_name: 'Raia Drogasil S.A.',
+          payment_method: 'Cartão de Crédito',
+          statement_details: 'Drogasil Filial Savassi • Pagamento por aproximação',
+        },
+        {
+          date: `${ym}-09`,
+          desc: 'Posto Ipiranga',
+          amount: 230.0,
+          type: 'expense',
+          counterparty_name: 'Auto Posto Ipiranga Ltda',
+          payment_method: 'Cartão de Crédito',
+          statement_details: 'Abastecimento combustivel • Final 4829',
+        },
       ]
     : [
-        { date: `${ym}-01`, desc: 'Salário Empresa Demo', amount: 5800.0, type: 'income' },
-        { date: `${ym}-05`, desc: 'Pix Enviado - Aluguel', amount: 2450.0, type: 'expense' },
-        { date: `${ym}-08`, desc: 'Supermercado Assaí', amount: 842.6, type: 'expense' },
-        { date: `${ym}-11`, desc: 'Cemig Energia Elétrica', amount: 465.2, type: 'expense' },
+        {
+          date: `${ym}-01`,
+          desc: 'TED Recebida — Empresa Demo S.A.',
+          amount: 5800.0,
+          type: 'income',
+          counterparty_name: 'Empresa Demo Tecnologia S.A.',
+          counterparty_document: '12.345.678/0001-99',
+          counterparty_bank: 'Itaú',
+          payment_method: 'TED',
+          statement_details: 'TED Recebida - Empresa Demo Tecnologia S.A. • 12.345.678/0001-99 • Banco Itaú Ag 0412',
+        },
+        {
+          date: `${ym}-05`,
+          desc: 'Pix Enviado — Maria Aparecida Silva',
+          amount: 2450.0,
+          type: 'expense',
+          counterparty_name: 'Maria Aparecida Silva',
+          counterparty_document: '•••.456.789-••',
+          counterparty_bank: 'Banco do Brasil',
+          payment_method: 'Pix',
+          statement_details: 'Transferência enviada pelo Pix - Maria Aparecida Silva - •••.456.789-•• - Banco do Brasil (Aluguel)',
+        },
+        {
+          date: `${ym}-08`,
+          desc: 'Pix Enviado — Supermercados Assaí Atacadista',
+          amount: 842.6,
+          type: 'expense',
+          counterparty_name: 'Sendas Distribuidora S/A (Assaí)',
+          counterparty_document: '06.057.223/0001-71',
+          counterparty_bank: 'Bradesco',
+          payment_method: 'Pix',
+          statement_details: 'Pagamento Pix QR Code • Sendas Distribuidora S/A (Assaí) • 06.057.223/0001-71',
+        },
+        {
+          date: `${ym}-11`,
+          desc: 'Boleto Pago — Cemig Distribuição S.A.',
+          amount: 465.2,
+          type: 'expense',
+          counterparty_name: 'Cemig Distribuição S.A.',
+          counterparty_document: '06.981.180/0001-16',
+          payment_method: 'Boleto',
+          statement_details: 'Pagamento de conta de energia elétrica • Cemig Distribuição S.A.',
+        },
       ];
 
   let totalIncome = 0;
@@ -59,8 +134,17 @@ function buildDemoStatement(bankHint: string, categories: Category[], fileName: 
       description: r.desc,
       amount: r.amount,
       type: r.type,
-      category_id: suggestCategoryForDescription(r.desc, r.type, categories),
+      category_id: suggestCategoryForDescription(
+        `${r.desc} ${r.counterparty_name ?? ''} ${r.statement_details ?? ''}`,
+        r.type,
+        categories
+      ),
       external_id: extId,
+      counterparty_name: r.counterparty_name,
+      counterparty_document: r.counterparty_document,
+      counterparty_bank: r.counterparty_bank,
+      payment_method: r.payment_method,
+      statement_details: r.statement_details,
     };
   });
 
@@ -158,6 +242,11 @@ export async function parseStatementFile(params: {
       entries?: Array<{
         transaction_date: string;
         description: string;
+        counterparty_name?: string;
+        counterparty_document?: string;
+        counterparty_bank?: string;
+        payment_method?: string;
+        statement_details?: string;
         amount: number;
         type: TransactionType;
         category_id: string;
@@ -191,7 +280,19 @@ export async function parseStatementFile(params: {
   const entries: ParsedStatementEntry[] = (r.entries ?? []).map((item, i) => {
     const type: TransactionType = item.type === 'income' ? 'income' : 'expense';
     const amount = Math.round(Math.abs(Number(item.amount || 0)) * 100) / 100;
-    const desc = (item.description || (type === 'income' ? 'Crédito' : 'Débito')).trim().slice(0, 80);
+    const rawDesc = (item.description || (type === 'income' ? 'Crédito' : 'Débito')).trim();
+    const extracted = extractStatementEntryDetails({
+      rawText: [rawDesc, item.statement_details].filter(Boolean).join(' - '),
+      type,
+      explicitCounterparty: item.counterparty_name?.trim() || undefined,
+      explicitDocument: item.counterparty_document?.trim() || undefined,
+      explicitBank: item.counterparty_bank?.trim() || undefined,
+      explicitMethod:
+        item.payment_method?.trim() ||
+        (accountType === 'credit_card' ? 'Cartão de Crédito' : undefined),
+    });
+    const desc = enrichStatementDescription(rawDesc, extracted.counterpartyName, 140);
+
     if (type === 'income') totalIncome += amount;
     else totalExpense += amount;
 
@@ -209,6 +310,9 @@ export async function parseStatementFile(params: {
     }
     usedExternalIds.add(extId);
     const catOk = categories.some((c) => c.id === item.category_id && c.type === type);
+    const catText = [desc, extracted.counterpartyName, extracted.statementDetails]
+      .filter(Boolean)
+      .join(' ');
 
     return {
       tempId: `pdf-${i}-${extId}`,
@@ -216,8 +320,13 @@ export async function parseStatementFile(params: {
       description: desc,
       amount,
       type,
-      category_id: catOk ? item.category_id : suggestCategoryForDescription(desc, type, categories),
+      category_id: catOk ? item.category_id : suggestCategoryForDescription(catText, type, categories),
       external_id: extId,
+      counterparty_name: extracted.counterpartyName,
+      counterparty_document: extracted.counterpartyDocument,
+      counterparty_bank: extracted.counterpartyBank,
+      payment_method: extracted.paymentMethod,
+      statement_details: extracted.statementDetails,
     };
   });
 

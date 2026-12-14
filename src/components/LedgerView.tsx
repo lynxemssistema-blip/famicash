@@ -55,7 +55,24 @@ export function LedgerView({
         const cat = tx.category?.name.toLowerCase() ?? '';
         const author = tx.author?.full_name.toLowerCase() ?? '';
         const bank = tx.bank_name?.toLowerCase() ?? '';
-        if (!desc.includes(q) && !cat.includes(q) && !author.includes(q) && !bank.includes(q)) return false;
+        const counterparty = tx.counterparty_name?.toLowerCase() ?? '';
+        const doc = tx.counterparty_document?.toLowerCase() ?? '';
+        const cpBank = tx.counterparty_bank?.toLowerCase() ?? '';
+        const method = tx.payment_method?.toLowerCase() ?? '';
+        const details = tx.statement_details?.toLowerCase() ?? '';
+        if (
+          !desc.includes(q) &&
+          !cat.includes(q) &&
+          !author.includes(q) &&
+          !bank.includes(q) &&
+          !counterparty.includes(q) &&
+          !doc.includes(q) &&
+          !cpBank.includes(q) &&
+          !method.includes(q) &&
+          !details.includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });
@@ -104,7 +121,7 @@ export function LedgerView({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar descrição, categoria ou pessoa..."
+            placeholder="Buscar descrição, destinatário, CPF/CNPJ, banco..."
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         </div>

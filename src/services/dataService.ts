@@ -148,6 +148,11 @@ export interface DataService {
       bankAccountId?: string | null;
       bankName: string;
       externalId?: string | null;
+      counterpartyName?: string | null;
+      counterpartyDocument?: string | null;
+      counterpartyBank?: string | null;
+      paymentMethod?: string | null;
+      statementDetails?: string | null;
     }>
   ): Promise<void>;
   deleteTransaction(transactionId: string): Promise<void>;

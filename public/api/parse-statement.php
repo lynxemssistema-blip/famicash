@@ -125,9 +125,14 @@ Analise TODAS as páginas deste PDF e retorne JSON estrito seguindo o schema:
 9. "entries": Lista de TODAS as movimentações financeiras reais do extrato ou fatura, na ordem em que aparecem:
    - Em EXTRATO DE CONTA: IGNORE linhas de resumo/saldo ("Saldo Anterior", "Saldo do Dia", "Saldo Final", "S A L D O", "Total de Entradas", "Total de Saídas"). "income" para créditos/entradas/Pix recebido/salário/estorno; "expense" para débitos/saídas/pagamentos/Pix enviado/compras.
    - Em FATURA DE CARTÃO DE CRÉDITO: extraia todas as compras e parcelamentos como "expense" (mantendo indicação de parcela na descrição, ex.: "Mercado Livre (3/10)"), estornos/descontos na fatura como "income", e IGNORE linhas de pagamento da fatura anterior ("Pagamento recebido", "Crédito de fatura") e resumo "Total da fatura".
-   - Para cada lançamento real:
+   - Para cada lançamento real, leia **TODAS as sublinhas e detalhes complementares** exibidos abaixo/ao lado da transação (nome completo do destinatário ou remetente, CPF/CNPJ mesmo mascarado ex.: `•••.123.456-••`, banco/instituição de destino ou origem, agência/conta, horário ou código de autenticação):
      - "transaction_date": Data YYYY-MM-DD (complete com o ano do cabeçalho caso a linha mostre apenas DD/MM).
-     - "description": Descrição clara e limpa da movimentação (máx. 80 caracteres).
+     - "description": Descrição clara e informativa INCLUINDO o nome do destinatário/remetente ou estabelecimento (ex.: "Pix enviado — Maria Aparecida Silva", "Pix recebido — João Pedro", "Mercado Livre (3/10)"). NUNCA deixe apenas "Transferência enviada pelo Pix" sem o nome se o nome estiver no PDF! Máximo 140 caracteres.
+     - "counterparty_name": Nome exato do destinatário/beneficiário (em saídas), remetente/pagador (em entradas) ou estabelecimento comercial (ex.: "Maria Aparecida Silva", "Supermercado Assaí", "Cemig Distribuição SA"). Retorne "" somente se realmente não constar no documento.
+     - "counterparty_document": CPF ou CNPJ do destinatário/remetente conforme impresso (inclusive parcial/mascarado como `•••.123.456-••` ou `12.345.678/0001-99`), ou "" se não constar.
+     - "counterparty_bank": Banco ou instituição de origem/destino da contraparte (ex.: "Itaú", "Nubank", "Banco do Brasil", "Caixa", "Bradesco", "Inter"), ou "" se não constar.
+     - "payment_method": Meio/forma da movimentação ("Pix", "TED", "DOC", "Boleto", "Cartão de Débito", "Cartão de Crédito", "Transferência", "Débito Automático", "Saque", "Rendimento", "Tarifa / Encargo").
+     - "statement_details": Complemento completo da linha e sublinhas do extrato (histórico completo, horário, banco/agência/conta, documento ou referência, máx. 350 caracteres).
      - "amount": Valor POSITIVO em reais (número decimal > 0, ex.: 142.85).
      - "type": "income" ou "expense".
      - "category_id": Escolha o "id" mais adequado da lista abaixo (ou "" se incerto):
@@ -178,6 +183,11 @@ PROMPT;
                             'properties' => [
                                 'transaction_date' => ['type' => 'STRING'],
                                 'description' => ['type' => 'STRING'],
+                                'counterparty_name' => ['type' => 'STRING'],
+                                'counterparty_document' => ['type' => 'STRING'],
+                                'counterparty_bank' => ['type' => 'STRING'],
+                                'payment_method' => ['type' => 'STRING'],
+                                'statement_details' => ['type' => 'STRING'],
                                 'amount' => ['type' => 'NUMBER'],
                                 'type' => ['type' => 'STRING', 'enum' => ['income', 'expense']],
                                 'category_id' => ['type' => 'STRING'],
@@ -185,6 +195,11 @@ PROMPT;
                             'required' => [
                                 'transaction_date',
                                 'description',
+                                'counterparty_name',
+                                'counterparty_document',
+                                'counterparty_bank',
+                                'payment_method',
+                                'statement_details',
                                 'amount',
                                 'type',
                                 'category_id',
@@ -255,10 +270,24 @@ PROMPT;
             continue;
         }
         $type = (($item['type'] ?? 'expense') === 'income') ? 'income' : 'expense';
-        $desc = mb_substr(trim((string) ($item['description'] ?? '')), 0, 80);
+        $counterpartyName = mb_substr(trim((string) ($item['counterparty_name'] ?? '')), 0, 100);
+        $counterpartyDoc = mb_substr(trim((string) ($item['counterparty_document'] ?? '')), 0, 40);
+        $counterpartyBank = mb_substr(trim((string) ($item['counterparty_bank'] ?? '')), 0, 60);
+        $paymentMethod = mb_substr(trim((string) ($item['payment_method'] ?? '')), 0, 40);
+        $statementDetails = mb_substr(trim((string) ($item['statement_details'] ?? '')), 0, 400);
+
+        $desc = trim((string) ($item['description'] ?? ''));
         if ($desc === '') {
             $desc = $type === 'income' ? 'Crédito em conta' : 'Débito em conta';
         }
+        if (
+            $counterpartyName !== '' &&
+            mb_stripos($desc, $counterpartyName) === false
+        ) {
+            $desc .= ' — ' . $counterpartyName;
+        }
+        $desc = mb_substr($desc, 0, 140);
+
         $catId = trim((string) ($item['category_id'] ?? ''));
         if ($catId === '' || !isset($categoryIds[$catId]) || $categoryIds[$catId] !== $type) {
             $catId = '';
@@ -274,6 +303,11 @@ PROMPT;
         $entries[] = [
             'transaction_date' => $txDate,
             'description' => $desc,
+            'counterparty_name' => $counterpartyName,
+            'counterparty_document' => $counterpartyDoc,
+            'counterparty_bank' => $counterpartyBank,
+            'payment_method' => $paymentMethod,
+            'statement_details' => $statementDetails,
             'amount' => $amount,
             'type' => $type,
             'category_id' => $catId,
