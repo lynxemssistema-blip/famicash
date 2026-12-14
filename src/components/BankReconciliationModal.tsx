@@ -30,6 +30,7 @@ import {
   computeReconciliationSummary,
   matchBankAccount,
   reconcileStatementEntries,
+  suggestCategoryForDescription,
   type ParsedBankStatement,
   type ReconciliationRow,
 } from '../lib/bankStatement';
@@ -72,6 +73,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     bankAccounts,
     bankStatements,
     getTransactionsByDateRange,
+    getBalanceBeforeDate,
     applyBankReconciliation,
     showToast,
   } = useApp();
@@ -110,6 +112,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
   const [detectedAccountNumber, setDetectedAccountNumber] = useState('');
   const [detectedAccountType, setDetectedAccountType] = useState<BankAccountType>('checking');
   const [includeOpeningBalance, setIncludeOpeningBalance] = useState(false);
+  const [priorBalanceBeforePeriod, setPriorBalanceBeforePeriod] = useState<number | null>(null);
   const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('new');
 
   const currentWorkspaceGroupId = workspace.type === 'group' ? workspace.group.id : null;
@@ -161,6 +164,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     setAutoCreateAccount(true);
     setDetectedBankName('');
     setIncludeOpeningBalance(false);
+    setPriorBalanceBeforePeriod(null);
     setErrorMsg(null);
     setActiveReviewTab('new');
   }
@@ -192,7 +196,10 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     const startPad = shiftIsoDays(minDate, -4);
     const endPad = shiftIsoDays(maxDate, 4);
 
-    const existing = await getTransactionsByDateRange(targetGroupId, startPad, endPad);
+    const [existing, priorBal] = await Promise.all([
+      getTransactionsByDateRange(targetGroupId, startPad, endPad),
+      getBalanceBeforeDate(targetGroupId, minDate),
+    ]);
     const { rows: reconciledRows, unmatchedExisting: unmatched } = reconcileStatementEntries(
       statement,
       existing
@@ -214,6 +221,7 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
     setAutoMatchedAccountId(matchedAcc?.id ?? null);
     setAutoCreateAccount(!matchedAcc);
     setIncludeOpeningBalance(false);
+    setPriorBalanceBeforePeriod(priorBal);
 
     const newCount = reconciledRows.filter((r) => r.status === 'new').length;
     const matchedCount = reconciledRows.filter((r) => r.status === 'matched').length;
@@ -308,6 +316,43 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
         r.entry.tempId === tempId ? { ...r, entry: { ...r.entry, [field]: value } } : r
       )
     );
+  }
+
+  function toggleEntryType(tempId: string) {
+    const nextRows = rows.map((r) => {
+      if (r.entry.tempId !== tempId) return r;
+      const nextType: 'income' | 'expense' = r.entry.type === 'income' ? 'expense' : 'income';
+      const suggestedCategory = suggestCategoryForDescription(
+        [r.entry.description, r.entry.counterparty_name, r.entry.statement_details]
+          .filter(Boolean)
+          .join(' '),
+        nextType,
+        targetCategories
+      );
+      return {
+        ...r,
+        entry: {
+          ...r.entry,
+          type: nextType,
+          category_id: suggestedCategory || r.entry.category_id,
+        },
+      };
+    });
+    setRows(nextRows);
+    setParsed((prev) => {
+      if (!prev) return prev;
+      let totalIncome = 0;
+      let totalExpense = 0;
+      for (const row of nextRows) {
+        if (row.entry.type === 'income') totalIncome += row.entry.amount;
+        else totalExpense += row.entry.amount;
+      }
+      return {
+        ...prev,
+        totalIncome: Math.round(totalIncome * 100) / 100,
+        totalExpense: Math.round(totalExpense * 100) / 100,
+      };
+    });
   }
 
   function linkNewToExisting(tempId: string, existingTxId: string) {
@@ -960,17 +1005,25 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                   {parsed.openingBalance !== null &&
                     parsed.openingBalance !== 0 &&
                     parsed.accountType !== 'credit_card' && (
-                      <label className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer">
-                        <span className="text-[11px] font-medium text-slate-700">
-                          Lançar Saldo Inicial do extrato ({formatCurrency(parsed.openingBalance)})
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={includeOpeningBalance}
-                          onChange={(e) => setIncludeOpeningBalance(e.target.checked)}
-                          className="w-4 h-4 accent-emerald-600 rounded"
-                        />
-                      </label>
+                      <div className="space-y-1.5">
+                        <label className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer">
+                          <span className="text-[11px] font-medium text-slate-700">
+                            Registrar Saldo Inicial do extrato ({formatCurrency(parsed.openingBalance)}) — entra no saldo anterior sem distorcer Entradas/Saídas do mês
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={includeOpeningBalance}
+                            onChange={(e) => setIncludeOpeningBalance(e.target.checked)}
+                            className="w-4 h-4 accent-emerald-600 rounded shrink-0"
+                          />
+                        </label>
+                        {priorBalanceBeforePeriod !== null &&
+                          Math.abs(priorBalanceBeforePeriod) >= 0.01 && (
+                            <p className="text-[10.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 leading-snug">
+                              O FamiCash já herda {formatCurrency(priorBalanceBeforePeriod)} de meses anteriores. Só marque esta opção se este for o primeiro extrato desta conta para evitar duplicidade no saldo.
+                            </p>
+                          )}
+                      </div>
                     )}
                 </div>
               )}
@@ -1059,14 +1112,21 @@ export function BankReconciliationModal({ open, onClose }: BankReconciliationMod
                                 className="flex-1 min-w-0 text-xs font-semibold text-slate-900 bg-transparent border-b border-transparent focus:border-emerald-500 focus:outline-none py-0.5"
                               />
 
-                              <span
-                                className={`text-xs font-bold tabular-nums shrink-0 ${
-                                  entry.type === 'income' ? 'text-emerald-600' : 'text-rose-600'
+                              <button
+                                type="button"
+                                onClick={() => toggleEntryType(entry.tempId)}
+                                title="Clique para alternar entre Entrada e Saída"
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-bold tabular-nums shrink-0 border transition-colors ${
+                                  entry.type === 'income'
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                    : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
                                 }`}
                               >
-                                {entry.type === 'income' ? '+' : '-'}{' '}
-                                {formatCurrency(entry.amount)}
-                              </span>
+                                <span>
+                                  {entry.type === 'income' ? '+' : '-'}{' '}
+                                  {formatCurrency(entry.amount)}
+                                </span>
+                              </button>
                             </div>
 
                             {/* Detalhes ricos extraídos (Destinatário, CPF/CNPJ, Banco, Meio, Complemento) */}

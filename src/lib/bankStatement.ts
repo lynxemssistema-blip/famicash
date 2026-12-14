@@ -1,3 +1,4 @@
+import { isOpeningBalanceTransaction } from './finance';
 import { parseCurrencyInput } from './format';
 import type {
   BankAccount,
@@ -105,6 +106,53 @@ function normalizeText(str: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+export function isSummaryBalanceLine(descNorm: string): 'opening' | 'closing' | 'ignore' | null {
+  if (!descNorm) return null;
+  if (/(?:saldo anterior|saldo inicial|saldo do mes anterior|saldo transportado)/.test(descNorm)) {
+    return 'opening';
+  }
+  if (
+    /^(?:total(?:\s+de)?\s+(?:entradas|saidas|creditos|debitos|geral|do\s+periodo|fatura)|subtotal|limite\b|cheque\s+especial|saldo\s*\+\s*limite|saldo\s+bloqueado)/.test(
+      descNorm
+    )
+  ) {
+    return 'ignore';
+  }
+  if (
+    /^(?:saldo|s\s+a\s+l\s+d\s+o|saldo\s+do\s+dia|saldo\s+final|saldo\s+disponivel|saldo\s+em\s+conta|saldo\s+atual|saldo\s+total|saldo\s+parcial)\b/.test(
+      descNorm
+    )
+  ) {
+    return 'closing';
+  }
+  return null;
+}
+
+const EXPLICIT_DEBIT_TRNTYPES = new Set([
+  'DEBIT',
+  'PAYMENT',
+  'POS',
+  'ATM',
+  'FEE',
+  'SRVCHG',
+  'CHECK',
+  'CASH',
+]);
+
+const EXPLICIT_CREDIT_TRNTYPES = new Set(['CREDIT', 'DEP', 'INT', 'DIV', 'DIRECTDEP']);
+
+function looksLikeOutflowDescription(descNorm: string): boolean {
+  const hasOutflow =
+    /\b(?:pix enviado|transferencia enviada|transf\.?\s*enviada|pagamento|pagto|compra|boleto|saque|tarifa|iof|juros|anuidade|debito)\b/.test(
+      descNorm
+    );
+  const hasInflow =
+    /\b(?:recebid[oa]|estorno|devoluc|salario|rendimento|deposito|reembolso|cashback|resgate|credito)\b/.test(
+      descNorm
+    );
+  return hasOutflow && !hasInflow;
 }
 
 export interface ExtractedStatementDetails {
@@ -545,6 +593,7 @@ export function parseOfxStatement(
 
   let totalIncome = 0;
   let totalExpense = 0;
+  let ofxOpeningBalance: number | null = null;
   let minDate = '';
   let maxDate = '';
 
@@ -567,13 +616,24 @@ export function parseOfxStatement(
       rawDesc = `${name} - ${memo}`;
     }
 
-    // Em cartão OFX, compras geralmente vêm negativas (ou positivas se fatura inverted); normalizamos via sinal padrão OFX: negativo = despesa, positivo = crédito/estorno
+    const rawDescNorm = normalizeText(rawDesc);
+    const summaryKind = isSummaryBalanceLine(rawDescNorm);
+    if (summaryKind === 'opening' && ofxOpeningBalance === null) {
+      ofxOpeningBalance = round2(signedAmt);
+    }
+    if (summaryKind !== null) continue;
+
+    // Normaliza saída vs entrada respeitando sinal negativo e TRNTYPE explícito (evita DEBIT positivo virar income)
     const type: TransactionType =
-      signedAmt > 0 || trnTypeRaw === 'CREDIT' || trnTypeRaw === 'DEP' || trnTypeRaw === 'INT'
-        ? signedAmt < 0
-          ? 'expense'
-          : 'income'
-        : 'expense';
+      signedAmt < 0
+        ? 'expense'
+        : EXPLICIT_DEBIT_TRNTYPES.has(trnTypeRaw)
+        ? 'expense'
+        : EXPLICIT_CREDIT_TRNTYPES.has(trnTypeRaw)
+        ? 'income'
+        : looksLikeOutflowDescription(rawDescNorm)
+        ? 'expense'
+        : 'income';
 
     const extracted = extractStatementEntryDetails({
       rawText: rawDesc,
@@ -637,10 +697,10 @@ export function parseOfxStatement(
   }
 
   const closingBalance = ledgerAmt !== null ? round2(isCreditCard ? Math.abs(ledgerAmt) : ledgerAmt) : null;
-  const openingBalance =
-    !isCreditCard && closingBalance !== null
-      ? round2(closingBalance - (totalIncome - totalExpense))
-      : null;
+  const openingBalance = !isCreditCard
+    ? ofxOpeningBalance ??
+      (closingBalance !== null ? round2(closingBalance - (totalIncome - totalExpense)) : null)
+    : null;
 
   return {
     bankName: detectedBank,
@@ -908,6 +968,7 @@ export function parseCsvStatement(
   let totalExpense = 0;
   let openingBalance: number | null = null;
   let closingBalance: number | null = null;
+  let closingBalanceDate = '';
   let minDate = '';
   let maxDate = '';
 
@@ -925,7 +986,8 @@ export function parseCsvStatement(
     const descNorm = normalizeText(descRaw);
 
     // Capture Saldo Anterior / Saldo Final summary rows without importing them as transactions
-    if (/saldo anterior|saldo inicial/.test(descNorm)) {
+    const summaryKind = isSummaryBalanceLine(descNorm);
+    if (summaryKind === 'opening') {
       const balVal =
         (amountIdx !== -1 ? parseSignedAmount(cols[amountIdx] ?? '') : null) ??
         (balanceColIdx !== -1 ? parseSignedAmount(cols[balanceColIdx] ?? '') : null);
@@ -934,12 +996,16 @@ export function parseCsvStatement(
       }
       continue;
     }
-    if (/^(saldo|s a l d o|saldo do dia|saldo final|saldo disponivel|total)/.test(descNorm)) {
+    if (summaryKind === 'ignore') {
+      continue;
+    }
+    if (summaryKind === 'closing') {
       const balVal =
         (amountIdx !== -1 ? parseSignedAmount(cols[amountIdx] ?? '') : null) ??
         (balanceColIdx !== -1 ? parseSignedAmount(cols[balanceColIdx] ?? '') : null);
       if (balVal !== null) {
         closingBalance = round2(balVal);
+        if (dt) closingBalanceDate = dt;
       }
       continue;
     }
@@ -948,8 +1014,9 @@ export function parseCsvStatement(
 
     if (balanceColIdx !== -1) {
       const rowBal = parseSignedAmount(cols[balanceColIdx] ?? '');
-      if (rowBal !== null) {
+      if (rowBal !== null && (!closingBalanceDate || dt >= closingBalanceDate)) {
         closingBalance = round2(rowBal);
+        closingBalanceDate = dt;
       }
     }
 
@@ -973,18 +1040,29 @@ export function parseCsvStatement(
       if (rawSigned === null || rawSigned === 0) continue;
 
       const dcFlag = dcTypeIdx !== -1 ? normalizeText(cols[dcTypeIdx] ?? '') : '';
+      const isDebitFlag =
+        /^(?:d|deb|debito|saida|enviado|enviada|pagamento|compra|saque|tarifa)\b/.test(dcFlag) ||
+        /\b(?:debito|saida|enviado)\b/.test(dcFlag);
+      const isCreditFlag =
+        /^(?:c|cred|credito|entrada|recebido|recebida|deposito|estorno|rendimento)\b/.test(dcFlag) ||
+        /\b(?:credito|entrada|recebido)\b/.test(dcFlag);
+
       if (isCreditCard) {
         // In credit card CSVs (Nubank & C6), positive values = purchase (expense), negative values = credit/refund/payment
         if (/pagamento recebido|inclusao de pagamento|pagamento da fatura/.test(descNorm)) {
           continue;
         }
         type = rawSigned < 0 ? 'income' : 'expense';
-      } else if (dcFlag === 'd' || dcFlag === 'debito' || dcFlag === 'saida') {
+      } else if (isDebitFlag) {
         type = 'expense';
-      } else if (dcFlag === 'c' || dcFlag === 'credito' || dcFlag === 'entrada') {
+      } else if (isCreditFlag) {
         type = 'income';
+      } else if (rawSigned < 0) {
+        type = 'expense';
+      } else if (looksLikeOutflowDescription(descNorm)) {
+        type = 'expense';
       } else {
-        type = rawSigned >= 0 ? 'income' : 'expense';
+        type = 'income';
       }
       amount = round2(Math.abs(rawSigned));
     } else {
@@ -1352,19 +1430,14 @@ export function computeReconciliationSummary(
     }
   }
 
+  void includeOpeningBalance;
+
   for (const tx of unmatchedExisting) {
+    if (isOpeningBalanceTransaction(tx)) continue;
     if (tx.type === 'income') {
       appIncomeAfter = round2(appIncomeAfter + tx.amount);
     } else {
       appExpenseAfter = round2(appExpenseAfter + tx.amount);
-    }
-  }
-
-  if (includeOpeningBalance && parsed.openingBalance !== null && parsed.openingBalance !== 0) {
-    if (parsed.openingBalance > 0) {
-      appIncomeAfter = round2(appIncomeAfter + parsed.openingBalance);
-    } else {
-      appExpenseAfter = round2(appExpenseAfter + Math.abs(parsed.openingBalance));
     }
   }
 

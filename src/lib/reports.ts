@@ -1,4 +1,5 @@
 import type { BankAccount, MonthPeriod, TransactionWithRelations } from '../types/database';
+import { isOpeningBalanceTransaction } from './finance';
 import { formatCurrency, formatDateBR, formatMonthYear, getTodayISO, shiftMonthPeriod } from './format';
 
 export type ReportPreset = 'current_month' | 'last_3_months' | 'current_year' | 'custom';
@@ -112,6 +113,7 @@ export function filterTransactionsForReport(
 
   return transactions.filter((tx) => {
     if (tx.is_settlement) return false;
+    if (isOpeningBalanceTransaction(tx)) return false;
     if (filter.type !== 'all' && tx.type !== filter.type) return false;
     if (filter.categoryId !== 'all') {
       if (filter.categoryId === '__uncategorized__') {

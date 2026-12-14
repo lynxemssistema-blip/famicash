@@ -138,6 +138,11 @@ export interface DataService {
     startDate: string,
     endDate: string
   ): Promise<TransactionWithRelations[]>;
+  getBalanceBeforeDate(
+    userId: string,
+    groupId: string | null,
+    beforeDateIso: string
+  ): Promise<number>;
   createTransaction(userId: string, input: TransactionInput): Promise<Transaction>;
   createTransactionsBatch(userId: string, inputs: TransactionInput[]): Promise<Transaction[]>;
   updateTransaction(transactionId: string, updates: Partial<TransactionInput>): Promise<Transaction>;

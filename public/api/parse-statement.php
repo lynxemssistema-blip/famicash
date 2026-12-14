@@ -120,10 +120,11 @@ Analise TODAS as páginas deste PDF e retorne JSON estrito seguindo o schema:
 4. "branch": Número da agência (ex.: "0001" ou "1234-5"), ou "" se não houver.
 5. "period_start": Primeira data do extrato/fatura no formato YYYY-MM-DD (ou "" se não houver).
 6. "period_end": Última data (ou vencimento) no formato YYYY-MM-DD (ou "" se não houver).
-7. "has_opening_balance" e "opening_balance": true + valor numérico do "Saldo Anterior / Saldo Inicial" quando constar explicitamente em conta corrente; caso contrário false e 0.
-8. "has_closing_balance" e "closing_balance": true + valor numérico do "Saldo Final / Saldo Disponível" (ou "Total da Fatura" em faturas de cartão de crédito) quando constar explicitamente; caso contrário false e 0.
+7. "has_opening_balance" e "opening_balance": true + valor numérico com sinal (PRESERVE sinal negativo se negativo, ex.: -450.25 quando houver `-`, `D` ou cheque especial) do "Saldo Anterior / Saldo Inicial" quando constar explicitamente em conta corrente; caso contrário false e 0.
+8. "has_closing_balance" e "closing_balance": true + valor numérico com sinal (PRESERVE sinal negativo se negativo, ex.: -320.10 quando houver `-`, `D`, parênteses ou cheque especial) do "Saldo Final / Saldo Disponível" (ou "Total da Fatura" em faturas de cartão de crédito) quando constar explicitamente; caso contrário false e 0.
 9. "entries": Lista de TODAS as movimentações financeiras reais do extrato ou fatura, na ordem em que aparecem:
-   - Em EXTRATO DE CONTA: IGNORE linhas de resumo/saldo ("Saldo Anterior", "Saldo do Dia", "Saldo Final", "S A L D O", "Total de Entradas", "Total de Saídas"). "income" para créditos/entradas/Pix recebido/salário/estorno; "expense" para débitos/saídas/pagamentos/Pix enviado/compras.
+   - Em EXTRATO DE CONTA: IGNORE completamente linhas de resumo, saldo ou limite ("Saldo Anterior", "Saldo do Dia", "Saldo Final", "Saldo Disponível", "Saldo + Limite", "Cheque Especial", "S A L D O", "Total de Entradas", "Total de Saídas"). NUNCA inclua saldos ou totais como lançamento!
+   - CUIDADO COM ENTRADAS E SAÍDAS: use "income" APENAS para créditos/entradas reais (Pix recebido, salário, TED recebida, estorno, rendimento, depósito); use "expense" para qualquer débito/saída/pagamento/Pix enviado/compra/tarifa/IOF/saque, MESMO quando a coluna de valor vier sem sinal negativo (ex.: coluna "Saída/Débito" ou sufixo "D").
    - Em FATURA DE CARTÃO DE CRÉDITO: extraia todas as compras e parcelamentos como "expense" (mantendo indicação de parcela na descrição, ex.: "Mercado Livre (3/10)"), estornos/descontos na fatura como "income", e IGNORE linhas de pagamento da fatura anterior ("Pagamento recebido", "Crédito de fatura") e resumo "Total da fatura".
    - Para cada lançamento real, leia **TODAS as sublinhas e detalhes complementares** exibidos abaixo/ao lado da transação (nome completo do destinatário ou remetente, CPF/CNPJ mesmo mascarado ex.: `•••.123.456-••`, banco/instituição de destino ou origem, agência/conta, horário ou código de autenticação):
      - "transaction_date": Data YYYY-MM-DD (complete com o ano do cabeçalho caso a linha mostre apenas DD/MM).
@@ -277,6 +278,15 @@ PROMPT;
         $statementDetails = mb_substr(trim((string) ($item['statement_details'] ?? '')), 0, 400);
 
         $desc = trim((string) ($item['description'] ?? ''));
+        if (
+            $desc !== '' &&
+            preg_match(
+                '/^(?:saldo(?:\s+(?:anterior|inicial|final|do\s+dia|dispon[ií]vel|em\s+conta|bloqueado|atual|total|parcial))?|s\s+a\s+l\s+d\s+o|total\s+(?:de\s+)?(?:entradas|sa[ií]das|cr[eé]ditos|d[eé]bitos)|limite\s+cheque\s+especial|cheque\s+especial)\b/iu',
+                $desc
+            )
+        ) {
+            continue;
+        }
         if ($desc === '') {
             $desc = $type === 'income' ? 'Crédito em conta' : 'Débito em conta';
         }

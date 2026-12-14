@@ -1210,6 +1210,34 @@ export const demoService: DataService = {
       }));
   },
 
+  async getBalanceBeforeDate(
+    userId: string,
+    groupId: string | null,
+    beforeDateIso: string
+  ): Promise<number> {
+    const store = loadStore();
+    const membership = groupId ? getMembership(store, userId, groupId) : undefined;
+    if (groupId && !membership) {
+      throw new Error('Você não tem permissão para acessar este grupo.');
+    }
+    const canViewAllGroupTx =
+      !groupId || membership?.role === 'admin' || membership?.can_view_group_balance === true;
+
+    let total = 0;
+    for (const tx of store.transactions) {
+      if (!groupId) {
+        if (tx.group_id !== null || tx.user_id !== userId) continue;
+      } else {
+        if (tx.group_id !== groupId) continue;
+        if (!canViewAllGroupTx && tx.user_id !== userId) continue;
+      }
+      if (tx.transaction_date >= beforeDateIso || tx.is_settlement) continue;
+      total += tx.type === 'income' ? Number(tx.amount) || 0 : -(Number(tx.amount) || 0);
+    }
+
+    return Math.round(total * 100) / 100;
+  },
+
   async createTransaction(userId: string, input: TransactionInput): Promise<Transaction> {
     const store = loadStore();
     if (input.group_id && !getMembership(store, userId, input.group_id)) {

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, FileBarChart2, Filter, Landmark, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isOpeningBalanceTransaction } from '../lib/finance';
 import { formatDateBR, formatDisplayCurrency } from '../lib/format';
 import type { ReportFilter } from '../lib/reports';
 import type { TransactionWithRelations } from '../types/database';
@@ -19,8 +20,16 @@ export function LedgerView({
   onOpenReconciliation,
   onOpenReports,
 }: LedgerViewProps) {
-  const { isSharedGroup, transactions, categories, members, bankAccounts, canViewGroupBalance, hideValues } =
-    useApp();
+  const {
+    isSharedGroup,
+    transactions,
+    previousBalance,
+    categories,
+    members,
+    bankAccounts,
+    canViewGroupBalance,
+    hideValues,
+  } = useApp();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income' | 'splits'>('all');
   const [reconciledFilter, setReconciledFilter] = useState<'all' | 'reconciled' | 'pending'>('all');
@@ -98,16 +107,37 @@ export function LedgerView({
     return Array.from(map.entries());
   }, [filtered]);
 
+  const hasActiveFilter = Boolean(
+    search.trim() ||
+      typeFilter !== 'all' ||
+      reconciledFilter !== 'all' ||
+      categoryFilter !== 'all' ||
+      (isGroup && memberFilter !== 'all') ||
+      accountFilter !== 'all'
+  );
+
   const totals = useMemo(() => {
     let income = 0;
     let expense = 0;
+    let openingAdjustment = 0;
     for (const tx of filtered) {
       if (tx.is_settlement) continue;
+      if (isOpeningBalanceTransaction(tx)) {
+        openingAdjustment += tx.type === 'income' ? tx.amount : -tx.amount;
+        continue;
+      }
       if (tx.type === 'income') income += tx.amount;
       else expense += tx.amount;
     }
-    return { income, expense };
+    income = Math.round(income * 100) / 100;
+    expense = Math.round(expense * 100) / 100;
+    openingAdjustment = Math.round(openingAdjustment * 100) / 100;
+    return { income, expense, openingAdjustment };
   }, [filtered]);
+
+  const effectivePreviousBalance = Math.round((previousBalance + totals.openingAdjustment) * 100) / 100;
+  const filteredResult = Math.round((totals.income - totals.expense) * 100) / 100;
+  const nextMonthBalance = Math.round((effectivePreviousBalance + filteredResult) * 100) / 100;
 
   return (
     <div className="space-y-2.5">
@@ -282,21 +312,80 @@ export function LedgerView({
         )}
       </div>
 
-      {/* Filtered Summary Strip */}
-      <div className="grid grid-cols-2 gap-2 bg-white rounded-xl border border-slate-200/80 px-3 py-2 text-xs">
-        <div>
-          <span className="text-[10px] text-slate-500">Receitas filtradas</span>
-          <p className="font-bold text-emerald-600 tabular-nums">
-            {formatDisplayCurrency(totals.income, hideValues)}
-          </p>
+      {/* Summary Strip */}
+      {!hasActiveFilter ? (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white rounded-xl border border-slate-200/80 px-3 py-2 text-xs">
+          <div>
+            <span className="text-[10px] text-slate-500">Saldo anterior</span>
+            <p
+              className={`font-bold tabular-nums ${
+                hideValues
+                  ? 'text-slate-800'
+                  : effectivePreviousBalance < 0
+                  ? 'text-rose-600'
+                  : 'text-emerald-600'
+              }`}
+            >
+              {formatDisplayCurrency(effectivePreviousBalance, hideValues)}
+            </p>
+          </div>
+          <div className="text-right sm:text-left">
+            <span className="text-[10px] text-slate-500">Entradas do mês</span>
+            <p className="font-bold text-emerald-600 tabular-nums">
+              {formatDisplayCurrency(totals.income, hideValues)}
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-500">Saídas do mês</span>
+            <p className="font-bold text-rose-600 tabular-nums">
+              {formatDisplayCurrency(totals.expense, hideValues)}
+            </p>
+          </div>
+          <div className="text-right">
+            <span className="text-[10px] text-slate-500">Próx. mês</span>
+            <p
+              className={`font-bold tabular-nums ${
+                hideValues
+                  ? 'text-slate-900'
+                  : nextMonthBalance < 0
+                  ? 'text-rose-600'
+                  : 'text-emerald-700'
+              }`}
+            >
+              {formatDisplayCurrency(nextMonthBalance, hideValues)}
+            </p>
+          </div>
         </div>
-        <div className="text-right">
-          <span className="text-[10px] text-slate-500">Despesas filtradas</span>
-          <p className="font-bold text-rose-600 tabular-nums">
-            {formatDisplayCurrency(totals.expense, hideValues)}
-          </p>
+      ) : (
+        <div className="grid grid-cols-3 gap-2 bg-white rounded-xl border border-slate-200/80 px-3 py-2 text-xs">
+          <div>
+            <span className="text-[10px] text-slate-500">Entradas filtradas</span>
+            <p className="font-bold text-emerald-600 tabular-nums">
+              {formatDisplayCurrency(totals.income, hideValues)}
+            </p>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-500">Saídas filtradas</span>
+            <p className="font-bold text-rose-600 tabular-nums">
+              {formatDisplayCurrency(totals.expense, hideValues)}
+            </p>
+          </div>
+          <div className="text-right">
+            <span className="text-[10px] text-slate-500">Resultado filtrado</span>
+            <p
+              className={`font-bold tabular-nums ${
+                hideValues
+                  ? 'text-slate-900'
+                  : filteredResult < 0
+                  ? 'text-rose-600'
+                  : 'text-emerald-600'
+              }`}
+            >
+              {formatDisplayCurrency(filteredResult, hideValues)}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Grouped List */}
       {groupedByDate.length === 0 ? (

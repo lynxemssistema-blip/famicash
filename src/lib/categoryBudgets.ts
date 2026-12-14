@@ -4,6 +4,7 @@ import type {
   CategoryBudget,
   TransactionWithRelations,
 } from '../types/database';
+import { isOpeningBalanceTransaction } from './finance';
 
 export type CategoryBudgetStatus = 'none' | 'safe' | 'warning' | 'danger';
 
@@ -99,6 +100,7 @@ export function computeCategoryBudgetSummary(params: {
 
   for (const tx of transactions) {
     if (tx.is_settlement) continue;
+    if (isOpeningBalanceTransaction(tx)) continue;
     if (tx.type !== 'expense') continue;
     totalSpent = Math.round((totalSpent + tx.amount) * 100) / 100;
     if (!tx.category_id) continue;

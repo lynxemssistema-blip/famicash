@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { calculateGoalProgress, calculateMonthlySummary, filterTransactionsByMonth } from '../lib/finance';
+import {
+  calculateGoalProgress,
+  calculateMonthlySummary,
+  filterTransactionsByMonth,
+  isOpeningBalanceTransaction,
+} from '../lib/finance';
 import {
   formatCurrency,
   formatDateBR,
@@ -7,6 +12,7 @@ import {
   getCurrentMonthPeriod,
   HIDDEN_CURRENCY_MASK,
   parseCurrencyInput,
+  shiftMonthPeriod,
 } from '../lib/format';
 import { DEMO_USERS, demoService, resetDemoData } from '../services/demoService';
 import { normalizeReceiptResult } from '../services/receiptScanner';
@@ -99,6 +105,94 @@ describe('Cálculos do Termômetro Financeiro e Semáforo', () => {
     expect(p2.clampedPercent).toBe(100);
     expect(p2.remaining).toBe(0);
     expect(p2.isCompleted).toBe(true);
+  });
+
+  it('transporta saldo positivo e negativo do mês anterior sem distorcer Entradas/Saídas do mês', () => {
+    const summaryPositive = calculateMonthlySummary(
+      [makeTx('income', 2000), makeTx('expense', 1500)],
+      4000,
+      1000
+    );
+    expect(summaryPositive.previousBalance).toBe(1000);
+    expect(summaryPositive.totalIncome).toBe(2000);
+    expect(summaryPositive.totalExpense).toBe(1500);
+    expect(summaryPositive.monthlyBalance).toBe(500);
+    expect(summaryPositive.balance).toBe(1500);
+    expect(summaryPositive.usagePercent).toBe(37.5);
+    expect(summaryPositive.trafficLight).toBe('healthy');
+
+    // Déficit herdado mantém saldo negativo e alerta "Saldo Negativo" mesmo com gastos controlados no mês
+    const summaryNegative = calculateMonthlySummary(
+      [makeTx('income', 1000), makeTx('expense', 500)],
+      4000,
+      -800
+    );
+    expect(summaryNegative.previousBalance).toBe(-800);
+    expect(summaryNegative.totalIncome).toBe(1000);
+    expect(summaryNegative.totalExpense).toBe(500);
+    expect(summaryNegative.monthlyBalance).toBe(500);
+    expect(summaryNegative.balance).toBe(-300);
+    expect(summaryNegative.trafficLight).toBe('warning');
+    expect(summaryNegative.trafficLightLabel).toBe('Saldo Negativo');
+
+    // Quando o superávit do mês quita o déficit anterior, volta para Saudável
+    const summaryRecovered = calculateMonthlySummary(
+      [makeTx('income', 1500), makeTx('expense', 500)],
+      4000,
+      -800
+    );
+    expect(summaryRecovered.balance).toBe(200);
+    expect(summaryRecovered.trafficLight).toBe('healthy');
+  });
+
+  it('isola ajustes de Saldo Inicial no previousBalance sem inflar Entradas ou Saídas', () => {
+    const openingPos: Transaction = {
+      ...makeTx('income', 1200),
+      external_id: 'opening_saldo_inicial_nubank',
+      description: 'Saldo Inicial (Nubank)',
+    };
+    const openingNeg: Transaction = {
+      ...makeTx('expense', 450),
+      external_id: 'opening_saldo_inicial_inter',
+      description: 'Saldo Inicial (Inter)',
+    };
+    expect(isOpeningBalanceTransaction(openingPos)).toBe(true);
+    expect(isOpeningBalanceTransaction(makeTx('income', 500))).toBe(false);
+
+    const summary = calculateMonthlySummary(
+      [openingPos, openingNeg, makeTx('income', 3000), makeTx('expense', 2000)],
+      0,
+      100
+    );
+    expect(summary.previousBalance).toBe(850); // 100 + 1200 - 450
+    expect(summary.totalIncome).toBe(3000);
+    expect(summary.totalExpense).toBe(2000);
+    expect(summary.monthlyBalance).toBe(1000);
+    expect(summary.balance).toBe(1850);
+  });
+
+  it('carrega saldo anterior positivo e negativo corretamente entre meses no demoService', async () => {
+    resetDemoData();
+    const cur = getCurrentMonthPeriod();
+    const next = shiftMonthPeriod(cur, 1);
+    const nextStart = `${next.year}-${String(next.month).padStart(2, '0')}-01`;
+
+    const curTxs = await demoService.getTransactions(DEMO_USERS.lucas, null, cur);
+    const curSummary = calculateMonthlySummary(curTxs, 0, 0);
+    const carriedPositive = await demoService.getBalanceBeforeDate(DEMO_USERS.lucas, null, nextStart);
+    expect(carriedPositive).toBe(curSummary.balance);
+
+    await demoService.createTransaction(DEMO_USERS.lucas, {
+      group_id: null,
+      category_id: null,
+      type: 'expense',
+      amount: curSummary.balance + 350,
+      description: 'Despesa alta teste déficit',
+      transaction_date: `${cur.year}-${String(cur.month).padStart(2, '0')}-15`,
+    });
+
+    const carriedNegative = await demoService.getBalanceBeforeDate(DEMO_USERS.lucas, null, nextStart);
+    expect(carriedNegative).toBe(-350);
   });
 });
 

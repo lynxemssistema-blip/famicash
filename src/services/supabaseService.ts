@@ -933,6 +933,44 @@ export const supabaseService: DataService = {
     return allRows;
   },
 
+  async getBalanceBeforeDate(
+    userId: string,
+    groupId: string | null,
+    beforeDateIso: string
+  ): Promise<number> {
+    const client = requireClient();
+    const pageSize = 1000;
+    let total = 0;
+    let offset = 0;
+
+    while (true) {
+      let query = client
+        .from('transactions')
+        .select('type, amount, is_settlement')
+        .lt('transaction_date', beforeDateIso)
+        .range(offset, offset + pageSize - 1);
+
+      if (groupId) {
+        query = query.eq('group_id', groupId);
+      } else {
+        query = query.is('group_id', null).eq('user_id', userId);
+      }
+
+      const { data, error } = await query;
+      if (error) throw translateError(error, 'Erro ao calcular saldo acumulado anterior.');
+      const rows = data ?? [];
+      for (const row of rows) {
+        if ((row as { is_settlement?: boolean }).is_settlement) continue;
+        const amt = Number((row as { amount?: number }).amount) || 0;
+        total += (row as { type?: string }).type === 'income' ? amt : -amt;
+      }
+      if (rows.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return Math.round(total * 100) / 100;
+  },
+
   async createTransaction(userId: string, input: TransactionInput): Promise<Transaction> {
     const client = requireClient();
     const { data, error } = await client

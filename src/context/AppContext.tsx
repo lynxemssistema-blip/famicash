@@ -25,6 +25,7 @@ import {
   type CashflowForecastResult,
 } from '../lib/cashflowForecast';
 import { addDaysIso } from '../lib/creditCard';
+import { isOpeningBalanceTransaction } from '../lib/finance';
 import {
   computeOnboardingGuide,
   readGuideModePreference,
@@ -173,6 +174,7 @@ interface AppContextValue {
   hiddenCategoryIds: string[];
   transactions: TransactionWithRelations[];
   rollingTransactions: TransactionWithRelations[];
+  previousBalance: number;
   categoryBudgets: CategoryBudget[];
   categoryBudgetSummary: CategoryBudgetSummary;
   cashflowForecast: CashflowForecastResult;
@@ -300,6 +302,7 @@ interface AppContextValue {
     startDate: string,
     endDate: string
   ) => Promise<TransactionWithRelations[]>;
+  getBalanceBeforeDate: (groupId: string | null, beforeDateIso: string) => Promise<number>;
   applyBankReconciliation: (
     params: ReconciliationApplyParams
   ) => Promise<{ importedCount: number; reconciledCount: number }>;
@@ -398,6 +401,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [rawCategories, setRawCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<TransactionWithRelations[]>([]);
   const [rollingTransactions, setRollingTransactions] = useState<TransactionWithRelations[]>([]);
+  const [previousBalance, setPreviousBalance] = useState(0);
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudget[]>([]);
   const [goals, setGoals] = useState<GoalWithContributions[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -512,6 +516,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRawCategories([]);
     setTransactions([]);
     setRollingTransactions([]);
+    setPreviousBalance(0);
     setCategoryBudgets([]);
     setGoals([]);
     setBankAccounts([]);
@@ -676,10 +681,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const todayIso = getTodayISO();
       const rangeStart = addDaysIso(todayIso, -120);
       const rangeEnd = addDaysIso(todayIso, 365);
+      const monthStart = `${period.year}-${String(period.month).padStart(2, '0')}-01`;
       const [
         loadedCategories,
         loadedTransactions,
         loadedRollingTransactions,
+        loadedPreviousBalance,
         loadedCategoryBudgets,
         loadedGoals,
         loadedMembers,
@@ -692,6 +699,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         service.getCategories(user.id, groupId),
         service.getTransactions(user.id, groupId, period),
         service.getTransactionsByDateRange(user.id, groupId, rangeStart, rangeEnd),
+        service.getBalanceBeforeDate(user.id, groupId, monthStart),
         service.getCategoryBudgets(user.id, groupId),
         service.getGoals(user.id, groupId),
         isSharedGroup && groupId ? service.getGroupMembers(groupId) : Promise.resolve([]),
@@ -707,6 +715,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setRawCategories(loadedCategories);
       setTransactions(loadedTransactions);
       setRollingTransactions(loadedRollingTransactions);
+      setPreviousBalance(loadedPreviousBalance);
       setCategoryBudgets(loadedCategoryBudgets);
       setGoals(loadedGoals);
       setMembers(loadedMembers);
@@ -1367,7 +1376,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const categoryBudgetSummary = useMemo(() => {
     const monthlyIncomeReference = transactions
-      .filter((t) => t.type === 'income' && !t.is_settlement)
+      .filter((t) => t.type === 'income' && !t.is_settlement && !isOpeningBalanceTransaction(t))
       .reduce((acc, t) => acc + t.amount, 0);
     return computeCategoryBudgetSummary({
       transactions,
@@ -1385,10 +1394,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .filter((t) => !t.is_settlement)
       .reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0);
 
-    const startingBalance = hasBankAccounts ? liquidAccountSum : monthNet;
+    const startingBalance = hasBankAccounts
+      ? liquidAccountSum
+      : Math.round((previousBalance + monthNet) * 100) / 100;
     const balanceSourceLabel = hasBankAccounts
       ? `Saldo em ${nonCardAccounts.length} conta(s) bancária(s)`
-      : 'Saldo líquido estimado do mês atual';
+      : 'Saldo acumulado (com saldo anterior)';
 
     return computeCashflowForecast({
       startingBalance,
@@ -1398,7 +1409,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bankAccounts,
       todayIso: getTodayISO(),
     });
-  }, [bankAccounts, transactions, scheduledItems, rollingTransactions]);
+  }, [bankAccounts, transactions, previousBalance, scheduledItems, rollingTransactions]);
 
   const groupSplitSummary = useMemo(
     () =>
@@ -1813,6 +1824,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user, service]
   );
 
+  const getBalanceBeforeDate = useCallback(
+    async (groupId: string | null, beforeDateIso: string) => {
+      if (!user) return 0;
+      return service.getBalanceBeforeDate(user.id, groupId, beforeDateIso);
+    },
+    [user, service]
+  );
+
   const addInstallmentTransactions = useCallback(
     async (inputs: TransactionInput[]) => {
       if (!user) throw new Error('Usuário não autenticado.');
@@ -2063,6 +2082,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           bank_account_id: resolvedAccountId,
           bank_name: params.bankName,
           external_id: openingExtId,
+          statement_details: 'Ajuste de saldo inicial do extrato (compõe o saldo anterior)',
+          source: 'statement',
         });
       }
 
@@ -2241,6 +2262,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hiddenCategoryIds,
     transactions,
     rollingTransactions,
+    previousBalance,
     categoryBudgets,
     categoryBudgetSummary,
     cashflowForecast,
@@ -2329,6 +2351,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     removeTransaction,
     getReceiptUrl,
     getTransactionsByDateRange,
+    getBalanceBeforeDate,
     applyBankReconciliation,
     addBankAccount,
     editBankAccount,

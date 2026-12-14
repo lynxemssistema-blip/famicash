@@ -23,6 +23,7 @@ export function FinancialThermometer() {
     isSharedGroup,
     profile,
     transactions,
+    previousBalance,
     user,
     canViewGroupBalance,
     isGroupAdmin,
@@ -46,7 +47,7 @@ export function FinancialThermometer() {
 
   const canEditBudget = !isGroup || isGroupAdmin;
 
-  const summary = calculateMonthlySummary(transactions, currentLimit);
+  const summary = calculateMonthlySummary(transactions, currentLimit, previousBalance);
 
   // If member has can_view_group_balance === false in a group, show restricted privacy card
   if (isGroup && workspace.type === 'group' && !canViewGroupBalance) {
@@ -193,6 +194,36 @@ export function FinancialThermometer() {
             >
               {formatDisplayCurrency(summary.balance, hideValues)}
             </p>
+            {summary.previousBalance !== 0 && (
+              <p className="text-[10px] text-emerald-100/85 tabular-nums truncate mt-0.5">
+                Saldo anterior:{' '}
+                <span
+                  className={
+                    hideValues
+                      ? 'font-bold text-white'
+                      : summary.previousBalance < 0
+                      ? 'font-bold text-rose-300'
+                      : 'font-bold text-emerald-300'
+                  }
+                >
+                  {summary.previousBalance > 0 && !hideValues ? '+' : ''}
+                  {formatDisplayCurrency(summary.previousBalance, hideValues)}
+                </span>{' '}
+                • Mês:{' '}
+                <span
+                  className={
+                    hideValues
+                      ? 'font-bold text-white'
+                      : summary.monthlyBalance < 0
+                      ? 'font-bold text-rose-300'
+                      : 'font-bold text-emerald-300'
+                  }
+                >
+                  {summary.monthlyBalance > 0 && !hideValues ? '+' : ''}
+                  {formatDisplayCurrency(summary.monthlyBalance, hideValues)}
+                </span>
+              </p>
+            )}
           </button>
         </div>
 
@@ -224,7 +255,7 @@ export function FinancialThermometer() {
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-[10px] text-emerald-100/75">Receitas</p>
+                <p className="text-[10px] text-emerald-100/75">Entradas do mês</p>
                 <p className="text-xs font-bold tabular-nums truncate">
                   {formatDisplayCurrency(summary.totalIncome, hideValues)}
                 </p>
@@ -236,11 +267,57 @@ export function FinancialThermometer() {
                 <ArrowDownRight className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-[10px] text-emerald-100/75">Despesas</p>
+                <p className="text-[10px] text-emerald-100/75">Saídas do mês</p>
                 <p className="text-xs font-bold tabular-nums truncate">
                   {formatDisplayCurrency(summary.totalExpense, hideValues)}
                 </p>
               </div>
+            </div>
+          </div>
+
+          {/* Carryover Strip: Saldo anterior + Resultado do mês -> Próx. mês */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <div className="bg-white/10 rounded-xl px-2 py-1.5 min-w-0">
+              <p className="text-[9.5px] text-emerald-100/75 truncate">Saldo anterior</p>
+              <p
+                className={`text-[11px] font-bold tabular-nums truncate ${
+                  hideValues
+                    ? 'text-white'
+                    : summary.previousBalance < 0
+                    ? 'text-rose-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {formatDisplayCurrency(summary.previousBalance, hideValues)}
+              </p>
+            </div>
+            <div className="bg-white/10 rounded-xl px-2 py-1.5 min-w-0">
+              <p className="text-[9.5px] text-emerald-100/75 truncate">Resultado do mês</p>
+              <p
+                className={`text-[11px] font-bold tabular-nums truncate ${
+                  hideValues
+                    ? 'text-white'
+                    : summary.monthlyBalance < 0
+                    ? 'text-rose-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {formatDisplayCurrency(summary.monthlyBalance, hideValues)}
+              </p>
+            </div>
+            <div className="bg-white/10 rounded-xl px-2 py-1.5 min-w-0">
+              <p className="text-[9.5px] text-emerald-100/75 truncate">Próx. mês</p>
+              <p
+                className={`text-[11px] font-bold tabular-nums truncate ${
+                  hideValues
+                    ? 'text-white'
+                    : summary.balance < 0
+                    ? 'text-rose-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {formatDisplayCurrency(summary.balance, hideValues)}
+              </p>
             </div>
           </div>
 

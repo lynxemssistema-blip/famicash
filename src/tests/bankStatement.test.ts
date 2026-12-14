@@ -463,5 +463,71 @@ Data Lançamento;Data Contábil;Título;Descrição;Entrada(R$);Saída(R$);Saldo
     expect(parseStatementPhp).toContain('statement_details');
     expect(parseStatementPhp).toContain('x-goog-api-key');
     expect(parseStatementPhp).toContain('userHasActiveProAccess');
+    expect(parseStatementPhp).toContain('PRESERVE sinal negativo');
+    expect(parseStatementPhp).toContain('cheque\\s+especial');
+  });
+
+  it('classifies positive-amount OFX DEBIT transactions as expense and skips SALDO ANTERIOR rows', () => {
+    const ofxWithUnsignedDebit = `<OFX>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS>
+<BANKACCTFROM><BANKID>341</BANKID><ACCTID>11223-4</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>
+<BANKTRANLIST>
+<STMTTRN>
+  <TRNTYPE>CREDIT</TRNTYPE>
+  <DTPOSTED>20261201</DTPOSTED>
+  <TRNAMT>900.00</TRNAMT>
+  <FITID>BAL-0</FITID>
+  <MEMO>SALDO ANTERIOR</MEMO>
+</STMTTRN>
+<STMTTRN>
+  <TRNTYPE>DEBIT</TRNTYPE>
+  <DTPOSTED>20261205</DTPOSTED>
+  <TRNAMT>250.00</TRNAMT>
+  <FITID>DEB-UNSIGNED-1</FITID>
+  <MEMO>Pix enviado - Padaria Central</MEMO>
+</STMTTRN>
+<STMTTRN>
+  <TRNTYPE>CREDIT</TRNTYPE>
+  <DTPOSTED>20261206</DTPOSTED>
+  <TRNAMT>1200.00</TRNAMT>
+  <FITID>CRED-1</FITID>
+  <MEMO>Salário Recebido</MEMO>
+</STMTTRN>
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>1850.00</BALAMT></LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+    const parsed = parseOfxStatement(ofxWithUnsignedDebit, 'Itaú', CATEGORIES, 'itau-unsigned.ofx');
+    expect(parsed.openingBalance).toBe(900);
+    expect(parsed.closingBalance).toBe(1850);
+    expect(parsed.entries).toHaveLength(2);
+    expect(parsed.entries[0].type).toBe('expense');
+    expect(parsed.entries[0].amount).toBe(250);
+    expect(parsed.entries[1].type).toBe('income');
+    expect(parsed.entries[1].amount).toBe(1200);
+    expect(parsed.totalIncome).toBe(1200);
+    expect(parsed.totalExpense).toBe(250);
+  });
+
+  it('keeps latest closingBalance on reverse-chronological CSV, ignores Total de saídas footer, and avoids openingBalance double counting', () => {
+    const reverseCsv = `Data;Tipo;Descrição;Valor;Saldo
+12/12/2026;D;Compra Supermercado;-200,00;-150,00
+10/12/2026;C;Pix recebido - Cliente;500,00;50,00
+;Total de saídas;Total de saídas;-200,00;`;
+
+    const parsed = parseCsvStatement(reverseCsv, 'Bradesco', CATEGORIES, 'bradesco-rev.csv');
+    expect(parsed.entries).toHaveLength(2);
+    expect(parsed.entries[0].type).toBe('expense');
+    expect(parsed.entries[1].type).toBe('income');
+    expect(parsed.closingBalance).toBe(-150);
+    expect(parsed.openingBalance).toBe(-450); // -150 - (500 - 200) = -450
+
+    const { rows, unmatchedExisting } = reconcileStatementEntries(parsed, []);
+    const summary = computeReconciliationSummary(parsed, rows, unmatchedExisting, true);
+    expect(summary.appIncomeAfter).toBe(500);
+    expect(summary.appExpenseAfter).toBe(200);
+    expect(summary.incomeDiff).toBe(0);
+    expect(summary.netDiff).toBe(0);
+    expect(summary.projectedClosingBalance).toBe(-150);
   });
 });

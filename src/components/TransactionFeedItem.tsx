@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
 import { CategoryIcon } from './CategoryIcon';
 import { formatDateBR, formatDisplayCurrency } from '../lib/format';
+import { isOpeningBalanceTransaction } from '../lib/finance';
 import type { TransactionWithRelations } from '../types/database';
 
 interface TransactionFeedItemProps {
@@ -25,6 +26,7 @@ export function TransactionFeedItem({
   const hasReceipt = Boolean(transaction.receipt_path);
   const isReconciled = Boolean(transaction.reconciled);
   const isSettlement = Boolean(transaction.is_settlement);
+  const isOpeningBalance = isOpeningBalanceTransaction(transaction);
   const splitCount = transaction.splits?.length ?? 0;
   const hasSplit = !isSettlement && splitCount > 0;
   const isFromWhatsApp = Boolean(transaction.source?.startsWith('whatsapp_'));
@@ -69,6 +71,14 @@ export function TransactionFeedItem({
               >
                 <CheckCircle2 className="w-2.5 h-2.5" />
                 <span>Acerto Pix</span>
+              </span>
+            )}
+            {isOpeningBalance && (
+              <span
+                title="Ajuste de saldo inicial (compõe o saldo anterior, não entra nas Entradas/Saídas do mês)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold shrink-0"
+              >
+                <span>Saldo Inicial</span>
               </span>
             )}
             {hasSplit && (
